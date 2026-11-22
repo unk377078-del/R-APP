@@ -131,6 +131,8 @@ export async function detectAddress(): Promise<{
   zone: string;
   street: string;
   building: string;
+  floor?: string;
+  apartment?: string;
   fullAddress: string;
   coords: string;
 }> {
@@ -232,6 +234,8 @@ export async function detectAddress(): Promise<{
     zone: finalZone,
     street: detectedStreet,
     building: '',
+    floor: '',
+    apartment: '',
     fullAddress: detectedStreet ? `${finalZone}، ${detectedStreet}` : finalZone,
     coords: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
   };

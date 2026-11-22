@@ -5,8 +5,8 @@ import { auth, firestore, isFirebaseConfigured } from './firebase';
 import { findExistingCustomer } from './customerAuth';
 import { defaultProductsCatalog } from './productCatalog';
 
-export type DeliveryLocation = { zone: string; street: string; building: string; coords: string; fullAddress: string };
-export const emptyDeliveryLocation: DeliveryLocation = { zone: '', street: '', building: '', coords: '', fullAddress: '' };
+export type DeliveryLocation = { zone: string; street: string; building: string; floor?: string; apartment?: string; coords: string; fullAddress: string };
+export const emptyDeliveryLocation: DeliveryLocation = { zone: '', street: '', building: '', floor: '', apartment: '', coords: '', fullAddress: '' };
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type StoreStatus = { isOpen: boolean; message: string; nextOpenTime: string };
 
