@@ -1,4 +1,5 @@
 import * as Location from 'expo-location';
+import { Platform } from 'react-native';
 import { alexandriaAreas } from './nativeAssets';
 
 export interface AlexandriaZoneCoord {
@@ -122,10 +123,10 @@ function matchAreaFromText(rawText: string): string {
 }
 
 /**
- * High-speed GPS location detector with zero delay and centroid distance verification.
- * 1. Obtains GPS coordinates with high accuracy.
- * 2. Uses mathematical Haversine centroid calculation to guarantee 100% correct Alexandria area.
- * 3. Asynchronously attempts reverse geocoding to auto-fill street name when available without blocking.
+ * GPS location detector with centroid distance verification.
+ * 1. Obtains GPS coordinates.
+ * 2. Uses mathematical Haversine centroid calculation to determine the nearest Alexandria zone.
+ * Street and building details are intentionally left for manual entry.
  */
 export async function detectAddress(): Promise<{
   zone: string;
@@ -136,6 +137,56 @@ export async function detectAddress(): Promise<{
   fullAddress: string;
   coords: string;
 }> {
+  if (Platform.OS === 'web') {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      throw new Error('المتصفح لا يدعم تحديد الموقع، يرجى إدخال المنطقة يدويًا.');
+    }
+
+    const webCoords = await new Promise<{ latitude: number; longitude: number }>((resolve, reject) => {
+      let settled = false;
+      const timeoutId = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error('استغرق تحديد الموقع وقتاً أطول من المتوقع، يرجى المحاولة مرة أخرى أو إدخال المنطقة يدويًا.'));
+      }, 12000);
+
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude });
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          const message = error.code === 1
+            ? 'يرجى السماح للموقع في المتصفح لتحديد منطقتك.'
+            : error.code === 3
+              ? 'استغرق تحديد الموقع وقتاً، يرجى المحاولة مرة أخرى أو إدخال المنطقة يدويًا.'
+              : 'تعذر تحديد الموقع، يرجى إدخال المنطقة يدويًا.';
+          reject(new Error(message));
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
+    });
+
+    const { zone, distanceKm } = findNearestAlexandriaZone(webCoords.latitude, webCoords.longitude);
+    if (distanceKm > 28) {
+      console.warn(`User is ${distanceKm.toFixed(1)}km outside standard Alexandria range.`);
+    }
+    return {
+      zone,
+      street: '',
+      building: '',
+      floor: '',
+      apartment: '',
+      fullAddress: zone,
+      coords: `${webCoords.latitude.toFixed(6)}, ${webCoords.longitude.toFixed(6)}`,
+    };
+  }
+
   // 1. Check services and permissions
   try {
     const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
@@ -146,7 +197,13 @@ export async function detectAddress(): Promise<{
     if (err.message?.includes('إعدادات الهاتف')) throw err;
   }
 
-  const perm = await Location.requestForegroundPermissionsAsync().catch(() => ({ granted: true } as any));
+  const perm = await Promise.race([
+    Location.requestForegroundPermissionsAsync(),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+  ]).catch(() => null);
+  if (!perm) {
+    throw new Error('استغرق طلب صلاحية الموقع وقتاً أطول من المتوقع، يرجى المحاولة مرة أخرى أو إدخال المنطقة يدوياً.');
+  }
   if (perm && !perm.granted && perm.status !== 'granted') {
     throw new Error('يرجى السماح للتطبيق باستخدام الموقع لتحديد منطقتك بدقة.');
   }
@@ -164,25 +221,35 @@ export async function detectAddress(): Promise<{
   }
 
   if (!coords) {
-    // Race getCurrentPosition with a strict 5-second timeout to avoid hanging
+    // Try high accuracy first, but fall back quickly to balanced accuracy when GPS is slow.
     const positionPromise = Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.High,
       timeInterval: 1000,
     });
 
-    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
     const result = await Promise.race([positionPromise, timeoutPromise]);
 
     if (result && (result as any).coords) {
       coords = (result as any).coords;
     } else {
+      const balancedPromise = Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+        timeInterval: 1000,
+      });
+      const balancedTimeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
+      const balancedResult = await Promise.race([balancedPromise, balancedTimeout]);
+      if (balancedResult && (balancedResult as any).coords) {
+        coords = (balancedResult as any).coords;
+      }
+
       // Fallback to HTML5 geolocation if available in WebView/browser
-      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      if (!coords && typeof navigator !== 'undefined' && navigator.geolocation) {
         coords = await new Promise((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(
             (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
             (err) => reject(new Error('تعذر قراءة إحداثيات الـ GPS، يرجى اختيار المنطقة من القائمة.')),
-            { enableHighAccuracy: true, timeout: 5000, maximumAge: 30000 }
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
           );
         });
       }
@@ -198,32 +265,9 @@ export async function detectAddress(): Promise<{
   // 3. Instant Centroid Matching: Match exact coordinates to nearest Alexandria neighborhood
   const { zone: centroidZone, distanceKm } = findNearestAlexandriaZone(latitude, longitude);
 
-  // 4. Fast reverse geocoding in background (1.4s race) to extract road / street name without delaying the customer
-  let detectedStreet = '';
-  let finalZone = centroidZone;
-
-  try {
-    const geocodePromise = Location.reverseGeocodeAsync({ latitude, longitude });
-    const geocodeTimeout = new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 1400));
-    const places = await Promise.race([geocodePromise, geocodeTimeout]);
-
-    if (places && places.length > 0) {
-      const place = places[0];
-      const combinedText = [place.district, place.subregion, place.street, place.name, place.city].filter(Boolean).join(' ');
-      const matchedFromText = matchAreaFromText(combinedText);
-
-      // If text matching finds a recognized area and distance is reasonable, prioritize it, otherwise stick with centroid
-      if (matchedFromText) {
-        finalZone = matchedFromText;
-      }
-
-      if (place.street && place.street !== place.city && !place.street.includes('Governorate')) {
-        detectedStreet = place.street;
-      }
-    }
-  } catch {
-    // Reverse geocoding network errors never fail the flow; centroid is 100% reliable
-  }
+  // Only zone matching is used from GPS. Street/building details are left for manual entry
+  // to avoid incorrect reverse-geocoding/address-number results.
+  const finalZone = centroidZone;
 
   // If outside Alexandria (> 28km from nearest zone), warn or default
   if (distanceKm > 28) {
@@ -232,11 +276,11 @@ export async function detectAddress(): Promise<{
 
   return {
     zone: finalZone,
-    street: detectedStreet,
+    street: '',
     building: '',
     floor: '',
     apartment: '',
-    fullAddress: detectedStreet ? `${finalZone}، ${detectedStreet}` : finalZone,
+    fullAddress: finalZone,
     coords: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
   };
 }

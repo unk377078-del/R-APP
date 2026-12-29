@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { AppNotice, AppStory, BadgeOption, Banner, CartLine, Coupon, Order, Product, RashidiShowcaseConfig, defaultShowcaseConfig } from './models';
+import { AppNotice, AppStory, BadgeOption, Banner, CartLine, Coupon, CustomOffer, Order, Product, RashidiShowcaseConfig, defaultShowcaseConfig } from './models';
 import { auth, firestore, isFirebaseConfigured } from './firebase';
 import { findExistingCustomer } from './customerAuth';
 import { defaultProductsCatalog } from './productCatalog';
@@ -98,6 +98,7 @@ export type AppState = {
   banners: Banner[];
   stories?: AppStory[];
   showcase?: RashidiShowcaseConfig;
+  customOffers?: CustomOffer[];
   categoryImages?: Record<string, string>;
   branchImages?: Record<string, string>;
   badges: BadgeOption[];
@@ -132,6 +133,7 @@ export const initialState: AppState = {
   banners: [],
   stories: defaultStories,
   showcase: defaultShowcaseConfig,
+  customOffers: [],
   categoryImages: {},
   branchImages: {},
   badges: [],

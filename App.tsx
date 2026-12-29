@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React,{useEffect,useRef,useState} from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
-import { Alert,Animated,BackHandler,Easing,Image,Linking,Modal,Pressable,ScrollView,StatusBar,Text,View,I18nManager,Platform,useColorScheme } from 'react-native';
+import { Alert,Animated,AppState as RNAppState,BackHandler,Easing,Image,Linking,Modal,Pressable,ScrollView,StatusBar,Text,View,I18nManager,Platform,useColorScheme } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useFonts } from 'expo-font';
@@ -13,7 +13,6 @@ import * as Clipboard from 'expo-clipboard';
 import { AppNotice,AppStory,CartLine,Order,Product,isOrderPending } from './src/models';
 import { initialState,AppState,loadState,saveState,saveProductsCache } from './src/store';
 import { defaultProductsCatalog } from './src/productCatalog';
-import { playNewOrderSound } from './src/soundAlert';
 import { C,fontRuqaaBold,s,setColorScheme } from './src/theme';
 import { calculateEarnedPoints,toCartLine } from './src/ViewModels';
 import { getProductPrepGroups } from './src/preparation';
@@ -33,17 +32,19 @@ import { HomeScreen } from './src/HomeScreen';
 import { ProductsScreen } from './src/ProductsScreen';
 import { RewardsScreen } from './src/RewardsScreen';
 import { NotificationCenter } from './src/NotificationCenter';
+import { OrderFeedbackScreen } from './src/OrderFeedbackScreen';
 import { Button,Chip,Field,FontScaleContext,ScreenTitle,Txt,displayUnit } from './src/ui';
 import { branchDetails,images } from './src/nativeAssets';
 import { auth,isFirebaseConfigured } from './src/firebase';
-import { deleteCouponFromFirestore, deleteProductFromFirestore, saveBadgesToFirestore, saveBannersToFirestore, saveStoriesToFirestore, saveShowcaseToFirestore, saveCategoryImagesToFirestore, saveBranchImagesToFirestore, saveCouponToFirestore, saveLoyaltyToFirestore, saveOrderToFirestore, saveProductToFirestore, saveStoreStatusToFirestore, subscribeAppSettings, subscribeCoupons, subscribeOrders, subscribeProducts, subscribeCustomerNotifications, subscribeCustomerPoints, updateFirestoreOrderStatus, broadcastPromotionToFirestore, getNextOrderSequence } from './src/firebaseStore';
+import { deleteCouponFromFirestore, deleteProductFromFirestore, saveBadgesToFirestore, saveBannersToFirestore, saveStoriesToFirestore, saveShowcaseToFirestore, saveCategoryImagesToFirestore, saveBranchImagesToFirestore, saveCouponToFirestore, saveLoyaltyToFirestore, saveOrderToFirestore, saveProductToFirestore, saveStoreStatusToFirestore, subscribeAppSettings, subscribeCoupons, subscribeOrders, subscribeProducts, subscribeCustomerNotifications, subscribeCustomerPoints, updateFirestoreOrderStatus, broadcastPromotionToFirestore, getNextOrderSequence, submitOrderFeedback } from './src/firebaseStore';
 import { RashidiShowcaseConfig } from './src/models';
 import { initNotificationsStorage, isNoticeCleared, isNoticeRead, markAllNoticesAsCleared, markNoticeAsCleared, markNoticeAsRead } from './src/notificationsStorage';
 import { ProductCustomizationSheet } from './src/ProductCustomizationSheet';
-import { requestNotificationPermission, triggerDeviceNotification } from './src/systemNotifications';
+import { getExpoPushToken, requestNotificationPermission, triggerDeviceNotification } from './src/systemNotifications';
+import { registerExpoPushToken } from './src/pushNotifications';
 
 type Tab='home'|'menu'|'rewards'|'account';
-type ModalName='none'|'cart'|'product'|'editCart'|'auth'|'admin'|'orders'|'notifications'|'branches'|'about'|'terms'|'privacy';
+type ModalName='none'|'cart'|'product'|'editCart'|'auth'|'admin'|'orders'|'feedback'|'notifications'|'branches'|'about'|'terms'|'privacy';
 type AuthMode='register'|'login'|'edit';
 
 I18nManager.allowRTL(true);
@@ -67,6 +68,10 @@ if(Platform.OS==='web'&&typeof document!=='undefined'){
 }
 const money=(n:number)=>`${Math.round(n)} ج.م`;
 const touch=()=>Haptics.selectionAsync().catch(()=>{});
+const CART_REMINDER_SINCE_KEY='@rashidi_cart_reminder_since';
+const CART_REMINDER_SHOWN_KEY='@rashidi_cart_reminder_shown';
+const CART_REMINDER_DELAY_MS=60*60*1000;
+const FEEDBACK_PROMPTED_KEY='@rashidi_feedback_prompted_orders';
 
 class AppErrorBoundary extends React.Component<{children: React.ReactNode}, {hasError: boolean, error: any}> {
  constructor(props: any) {
@@ -138,10 +143,17 @@ export default function App(){
  );
 }
 function AppContent({initialLoadedState}:any){
- const [state,setState]=useState<AppState>(initialLoadedState||initialState);const [loaded,setLoaded]=useState(Boolean(initialLoadedState));const [firebaseStatus,setFirebaseStatus]=useState<'offline'|'connecting'|'connected'|'error'>(isFirebaseConfigured?'connecting':'offline');const [entered,setEntered]=useState(false);const [adminAuthenticated,setAdminAuthenticated]=useState(false);const [tab,setTab]=useState<Tab>('home');const [modal,setModal]=useState<ModalName>('none');const [modalReturnTo,setModalReturnTo]=useState<ModalName>('none');const [product,setProduct]=useState<Product|null>(null);const [editingLine,setEditingLine]=useState<CartLine|null>(null);const [authMode,setAuthMode]=useState<AuthMode>('register');const [delivery,setDelivery]=useState('توصيل للمنزل');const [branch,setBranch]=useState(initialLoadedState?.branch||initialState.branch);const [search,setSearch]=useState('');const [searchFocusRequest,setSearchFocusRequest]=useState(0);const [filter,setFilter]=useState('الكل');const [toast,setToast]=useState('');const [popup,setPopup]=useState<AppNotice|null>(null);const notified=useRef('');
+ const [state,setState]=useState<AppState>(initialLoadedState||initialState);const [loaded,setLoaded]=useState(Boolean(initialLoadedState));const [firebaseStatus,setFirebaseStatus]=useState<'offline'|'connecting'|'connected'|'error'>(isFirebaseConfigured?'connecting':'offline');const [entered,setEntered]=useState(false);const [adminAuthenticated,setAdminAuthenticated]=useState(false);const [authUid,setAuthUid]=useState(auth?.currentUser?.uid||'');const [notificationPermissionGranted,setNotificationPermissionGranted]=useState(false);const [tab,setTab]=useState<Tab>('home');const [modal,setModal]=useState<ModalName>('none');const [modalReturnTo,setModalReturnTo]=useState<ModalName>('none');const [product,setProduct]=useState<Product|null>(null);const [editingLine,setEditingLine]=useState<CartLine|null>(null);const [authMode,setAuthMode]=useState<AuthMode>('register');const [delivery,setDelivery]=useState('توصيل للمنزل');const [branch,setBranch]=useState(initialLoadedState?.branch||initialState.branch);const [search,setSearch]=useState('');const [searchFocusRequest,setSearchFocusRequest]=useState(0);const [filter,setFilter]=useState('الكل');const [toast,setToast]=useState('');const [popup,setPopup]=useState<AppNotice|null>(null);const notified=useRef('');
+ const lastBackPressRef=useRef(0);
  const [adminDashboardTab,setAdminDashboardTab]=useState<string>('الملخص');
  const [adminNewOrderBanner,setAdminNewOrderBanner]=useState<Order|null>(null);
  const [showNotificationPrompt,setShowNotificationPrompt]=useState(false);
+ const [showCartReminder,setShowCartReminder]=useState(false);
+ const [feedbackOrder,setFeedbackOrder]=useState<Order|null>(null);
+ const [feedbackReturnTo,setFeedbackReturnTo]=useState<ModalName>('none');
+ const [feedbackPromptsLoaded,setFeedbackPromptsLoaded]=useState(false);
+ const cartReminderRunRef=useRef(0);
+ const feedbackPromptedIdsRef=useRef<Set<string>>(new Set());
  const prevAdminOrderIdsRef=useRef<Set<string>|null>(null);
  const [flyingProduct,setFlyingProduct]=useState<Product|null>(null);
  const flyAnim=useRef(new Animated.Value(0)).current;
@@ -163,7 +175,7 @@ function AppContent({initialLoadedState}:any){
  const deviceScheme=useColorScheme();const activeScheme=state.themeMode==='system'?(deviceScheme==='dark'?'dark':'light'):state.themeMode;setColorScheme(activeScheme);
  useEffect(()=>{
    initNotificationsStorage().catch(()=>{});
-   requestNotificationPermission().catch(()=>{});
+   requestNotificationPermission().then(({granted})=>setNotificationPermissionGranted(granted)).catch(error=>console.warn('Notification permission request failed:',error));
    AsyncStorage.getItem('@rashidi_notif_prompt_seen').then((seen)=>{
      if(!seen){
        const t=setTimeout(()=>setShowNotificationPrompt(true), 1200);
@@ -172,7 +184,89 @@ function AppContent({initialLoadedState}:any){
    }).catch(()=>{});
  },[]);
  useEffect(()=>{if(!initialLoadedState){loadState().then(x=>{setState(x);setBranch(x.branch)}).catch(()=>setFirebaseStatus('error')).finally(()=>setLoaded(true))}},[initialLoadedState]);
- useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,user=>{const isAdmin=user?.email?.toLowerCase()===ADMIN_EMAIL;setAdminAuthenticated(isAdmin);if(user)setEntered(true)})},[]);
+ useEffect(()=>{
+  let active=true;
+  AsyncStorage.getItem(FEEDBACK_PROMPTED_KEY).then(raw=>{
+   if(!raw)return;
+   const parsed:unknown=JSON.parse(raw);
+   if(!Array.isArray(parsed)||parsed.some(item=>typeof item!=='string'))throw new Error('Stored feedback prompt list is invalid');
+   feedbackPromptedIdsRef.current=new Set(parsed);
+  }).catch(error=>console.warn('Could not load feedback prompt history:',error)).finally(()=>{if(active)setFeedbackPromptsLoaded(true)});
+  return()=>{active=false};
+ },[]);
+ useEffect(()=>{
+  if(!loaded)return;
+  let active=true;
+  const runId=++cartReminderRunRef.current;
+  const isCurrent=()=>active&&cartReminderRunRef.current===runId;
+  const checkReminder=async()=>{
+   try{
+    if(!state.cart.length){
+     await AsyncStorage.multiRemove([CART_REMINDER_SINCE_KEY,CART_REMINDER_SHOWN_KEY]);
+     if(isCurrent())setShowCartReminder(false);
+     return;
+    }
+    const rawSince=await AsyncStorage.getItem(CART_REMINDER_SINCE_KEY);
+    if(!isCurrent())return;
+    const since=rawSince===null?0:Number(rawSince);
+    if(!Number.isFinite(since)||since<=0){
+     await AsyncStorage.multiRemove([CART_REMINDER_SHOWN_KEY]);
+     if(isCurrent())await AsyncStorage.setItem(CART_REMINDER_SINCE_KEY,String(Date.now()));
+     return;
+    }
+    const shown=await AsyncStorage.getItem(CART_REMINDER_SHOWN_KEY);
+    if(!isCurrent())return;
+    const anotherOverlay=modal!=='none'||Boolean(popup)||showNotificationPrompt||Boolean(feedbackOrder);
+    if(Date.now()-since<CART_REMINDER_DELAY_MS||shown==='true'||anotherOverlay)return;
+    await AsyncStorage.setItem(CART_REMINDER_SHOWN_KEY,'true');
+    if(isCurrent())setShowCartReminder(true);
+   }catch(error){
+    console.warn('Cart reminder check failed:',error);
+   }
+  };
+  void checkReminder();
+  const appStateSubscription=RNAppState.addEventListener('change',nextState=>{if(nextState==='active')void checkReminder()});
+  return()=>{active=false;cartReminderRunRef.current+=1;appStateSubscription.remove()};
+ },[loaded,state.cart.length,modal,popup,showNotificationPrompt,feedbackOrder]);
+ useEffect(()=>{
+  if(!loaded||!feedbackPromptsLoaded||!authUid||adminAuthenticated||modal!=='none'||popup||showNotificationPrompt||showCartReminder)return;
+  const now=Date.now();
+  const candidate=state.orders.find(order=>{
+   const orderKey=order.docId||order.id;
+   const deliveredAt=order.updatedAt||order.createdAt;
+   return /تم التسليم|مكتمل/.test(order.status)&&!order.feedbackSubmitted&&!feedbackPromptedIdsRef.current.has(orderKey)&&now>=deliveredAt&&now-deliveredAt<=7*24*60*60*1000;
+  });
+  if(!candidate)return;
+  const orderKey=candidate.docId||candidate.id;
+  const promptedIds=new Set(feedbackPromptedIdsRef.current);
+  promptedIds.add(orderKey);
+  feedbackPromptedIdsRef.current=promptedIds;
+  AsyncStorage.setItem(FEEDBACK_PROMPTED_KEY,JSON.stringify([...promptedIds])).catch(error=>console.warn('Could not save feedback prompt history:',error));
+  setFeedbackOrder(candidate);
+  setFeedbackReturnTo('none');
+  setModal('feedback');
+ },[loaded,state.orders,feedbackPromptsLoaded,authUid,adminAuthenticated,modal,popup,showNotificationPrompt,showCartReminder]);
+ useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,user=>{const isAdmin=user?.email?.toLowerCase()===ADMIN_EMAIL;setAdminAuthenticated(isAdmin);setAuthUid(user?.uid||'');if(user)setEntered(true)})},[]);
+ useEffect(()=>{
+  if(!authUid||!notificationPermissionGranted||Platform.OS==='web')return;
+  let active=true;
+  let registering=false;
+  const register=async()=>{
+   if(!active||registering)return;
+   registering=true;
+   try{
+    const token=await getExpoPushToken();
+    if(token&&active)await registerExpoPushToken(token,Platform.OS);
+   }finally{
+    registering=false;
+   }
+  };
+  register().catch(error=>console.warn('Expo push-token registration failed:',error));
+  const appStateSubscription=RNAppState.addEventListener('change',nextState=>{
+   if(nextState==='active')register().catch(error=>console.warn('Expo push-token refresh failed:',error));
+  });
+  return()=>{active=false;appStateSubscription.remove()};
+ },[authUid,notificationPermissionGranted]);
  useEffect(()=>{if(loaded&&isFirebaseConfigured&&auth?.currentUser&&auth.currentUser.email?.toLowerCase()!==ADMIN_EMAIL)saveState(state).catch(()=>setFirebaseStatus('error'))},[state,loaded,auth?.currentUser?.uid]);
  useEffect(()=>{
   if(!loaded)return;
@@ -218,12 +312,6 @@ function AppContent({initialLoadedState}:any){
     if(current.notices.some(item=>item.id===notice.id))return current;
     return {...current,notices:[notice,...current.notices]};
    });
-   triggerDeviceNotification({
-    title: notice.title,
-    body: notice.message,
-    channelId: notice.kind==='order'?'orders':'promotions',
-    data: { id: notice.id, target: notice.target },
-   }).catch(()=>{});
    if(isLive&&!isNoticeRead(notice.id)&&!isNoticeCleared(notice.id)){
     setPopup(notice);
    }
@@ -239,6 +327,7 @@ function AppContent({initialLoadedState}:any){
     ...(settings.banners?{banners:settings.banners.map(banner=>{const old=current.banners.find(item=>item.id===banner.id);return {...old,...banner,image:banner.imageUri?undefined:banner.image??old?.image,imageUri:banner.imageUri??old?.imageUri}})}:{}),
     ...(settings.stories&&settings.stories.length?{stories:settings.stories}:{}),
     ...(settings.showcase?{showcase:settings.showcase}:{}),
+    ...(settings.customOffers?{customOffers:settings.customOffers}:{}),
    }));
   },()=>setFirebaseStatus('error'));
   return ()=>{clearTimeout(safetyTimer);stopProducts?.();stopSettings?.();stopCoupons?.();stopNotifications?.()};
@@ -291,14 +380,7 @@ function AppContent({initialLoadedState}:any){
   const newIncoming=state.orders.filter(o=>!prev.has(o.id));
   if(newIncoming.length>0){
     const latest=newIncoming[0];
-    playNewOrderSound();
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(()=>{});
-    triggerDeviceNotification({
-      title: 'طلب جديد في طيور الرشيدي! 🍗',
-      body: 'طلب جديد #' + (latest.orderNumber || latest.id) + ' من ' + (latest.customer || 'عميل') + ' بمبلغ ' + Math.round(latest.total) + ' ج.م',
-      channelId: 'orders',
-      data: { orderId: latest.id },
-    }).catch(()=>{});
     setAdminNewOrderBanner(latest);
     notify(`🔔 وصل طلب جديد: #${latest.id} بقيمة ${Math.round(latest.total)} ج.م`);
   }
@@ -311,7 +393,7 @@ function AppContent({initialLoadedState}:any){
  const openAuth=(mode:AuthMode='register',returnTo:ModalName='none')=>{setAuthMode(mode);setModalReturnTo(returnTo);setModal('auth')};
  const closeAdmin=()=>setModal('none');
  const logoutAdmin=()=>{signOutAdmin().catch(()=>{});setAdminAuthenticated(false);setModal('none')};
- const goBack=()=>{if(modal==='admin'){closeAdmin();return}if(modal==='editCart'){setModal('cart');return}if(modal==='auth'){setModal(modalReturnTo);setModalReturnTo('none');return}setModal('none')};
+ const goBack=()=>{if(modal==='admin'){closeAdmin();return}if(modal==='editCart'){setModal('cart');return}if(modal==='auth'){setModal(modalReturnTo);setModalReturnTo('none');return}if(modal==='feedback'){setFeedbackOrder(null);setModal(feedbackReturnTo);return}setModal('none')};
  const goTab=(next:Tab)=>{touch();setTab(next);setModal('none')};
  const openSearch=()=>{touch();setTab('menu');setModal('none');setSearchFocusRequest(request=>request+1)};
  const closePopup=()=>{if(popup)markNoticeAsRead(popup.id);setPopup(null)};
@@ -320,22 +402,31 @@ function AppContent({initialLoadedState}:any){
  useEffect(() => {
   const handleBack = () => {
    if (showNotificationPrompt) {
+    lastBackPressRef.current=0;
     setShowNotificationPrompt(false);
     return 'handled';
    }
    if (popup) {
+    lastBackPressRef.current=0;
     setPopup(null);
     return 'handled';
    }
    if (modal !== 'none') {
+    lastBackPressRef.current=0;
     goBack();
     return 'handled';
    }
    if (tab !== 'home') {
+    lastBackPressRef.current=0;
     setTab('home');
     return 'handled';
    }
-   return 'exit';
+   const now=Date.now();
+   if(now-lastBackPressRef.current<2000)return 'exit';
+   lastBackPressRef.current=now;
+   setToast('اضغط مرة أخرى خلال ثانيتين للخروج من التطبيق');
+   setTimeout(()=>setToast(''),2000);
+   return 'handled';
   };
 
   if (typeof window !== 'undefined') {
@@ -370,11 +461,11 @@ triggerDeviceNotification({
  if(!loaded)return <LoadingScreen/>;
  const enterAsGuest=async()=>{try{if(isFirebaseConfigured&&auth){await signInAnonymously(auth).catch((error:any)=>{if(error?.code!=='auth/admin-restricted-operation'){console.warn('Firebase Anonymous Auth not enabled or failed:',error?.code)}})}const cloudState=await loadState();setState({...cloudState,themeMode:'system'});setBranch(cloudState.branch)}catch(error){console.warn('Guest mode init error:',error)}finally{setEntered(true)}};
  if(!entered&&!state.registered)return <View style={s.screen}><StatusBar barStyle="light-content" /><LoginScreen onGuest={enterAsGuest} onLogin={()=>{setEntered(true);openAuth('login')}} onRegister={()=>{setEntered(true);openAuth('register')}}/></View>;
- const current=tab==='home'?<HomeScreen state={state} setState={setState} notify={notify} onTab={goTab} onCart={()=>setModal('cart')} cartCount={cartCount} activeScheme={activeScheme} onThemeToggle={()=>setState(x=>({...x,themeMode:activeScheme==='dark'?'light':'dark'}))} onCategory={(c:string)=>{setFilter(c);setTab('menu')}} onProduct={(p:Product)=>{setProduct(p);setModal('product')}} onAdd={(p:Product)=>addToCart(p)} branch={branch} setBranch={(b:string)=>{setBranch(b);setState(x=>({...x,branch:b}))}} delivery={delivery} setDelivery={setDelivery} deliveryLocation={state.deliveryLocation} onDeliveryLocationChange={(location:any)=>setState(x=>({...x,deliveryLocation:location}))} onNotice={()=>setModal('notifications')} onBranches={()=>setModal('branches')} onTerms={()=>setModal('terms')} onPrivacy={()=>setModal('privacy')}/>:tab==='menu'?<ProductsScreen state={state} setState={setState} filter={filter} setFilter={setFilter} search={search} setSearch={setSearch} searchFocusRequest={searchFocusRequest} onProduct={(p:Product)=>{setProduct(p);setModal('product')}} onAdd={(p:Product)=>addToCart(p)}/>:tab==='rewards'?<RewardsScreen state={state} onRegister={openAuth} onCopy={async(code:string)=>{await Clipboard.setStringAsync(code);notify(`تم نسخ الكود ${code}`)}}/>:<AccountScreen state={state} setState={setState} adminAuthenticated={adminAuthenticated} onAdminDashboard={()=>setModal('admin')} onAdminLogout={logoutAdmin} onLogout={async()=>{await signOutCustomer().catch(()=>{});try{if(auth)await signInAnonymously(auth);const cloudState=await loadState();setState(cloudState)}catch{setState(initialState);setEntered(false)}}} onDeleteAccount={async()=>{try{await deleteCustomerAccount();setState(initialState);setAdminAuthenticated(false);setEntered(false);Alert.alert('تم حذف الحساب','حُذفت بيانات الحساب وأزيلت بيانات التعريف من سجلات الطلبات المحفوظة.')}catch(error:any){Alert.alert('تعذر حذف الحساب',error?.message||'حاول مرة أخرى بعد تسجيل الدخول.')}}} onAuth={()=>openAuth(state.registered?'edit':'register')} onBranch={(b:string)=>{setBranch(b);setState(x=>({...x,branch:b}));notify(`تم اختيار ${b}`)}} onOrders={()=>setModal('orders')} onBranchList={()=>setModal('branches')} onAbout={()=>setModal('about')} onTerms={()=>setModal('terms')} onPrivacy={()=>setModal('privacy')}/>;
+ const current=tab==='home'?<HomeScreen state={state} setState={setState} notify={notify} onTab={goTab} onStartOrder={()=>{setFilter('الكل');goTab('menu')}} onCart={()=>setModal('cart')} cartCount={cartCount} activeScheme={activeScheme} onThemeToggle={()=>setState(x=>({...x,themeMode:activeScheme==='dark'?'light':'dark'}))} onCategory={(c:string)=>{setFilter(c);setTab('menu')}} onProduct={(p:Product)=>{setProduct(p);setModal('product')}} onAdd={(p:Product)=>addToCart(p)} branch={branch} setBranch={(b:string)=>{setBranch(b);setState(x=>({...x,branch:b}))}} delivery={delivery} setDelivery={setDelivery} deliveryLocation={state.deliveryLocation} onDeliveryLocationChange={(location:any)=>setState(x=>({...x,deliveryLocation:location}))} onNotice={()=>setModal('notifications')} onBranches={()=>setModal('branches')} onTerms={()=>setModal('terms')} onPrivacy={()=>setModal('privacy')}/>:tab==='menu'?<ProductsScreen state={state} setState={setState} filter={filter} setFilter={setFilter} search={search} setSearch={setSearch} searchFocusRequest={searchFocusRequest} onProduct={(p:Product)=>{setProduct(p);setModal('product')}} onAdd={(p:Product)=>addToCart(p)}/>:tab==='rewards'?<RewardsScreen state={state} onRegister={openAuth} onCopy={async(code:string)=>{await Clipboard.setStringAsync(code);notify(`تم نسخ الكود ${code}`)}}/>:<AccountScreen state={state} setState={setState} adminAuthenticated={adminAuthenticated} onAdminDashboard={()=>setModal('admin')} onAdminLogout={logoutAdmin} onLogout={async()=>{await signOutCustomer().catch(()=>{});try{if(auth)await signInAnonymously(auth);const cloudState=await loadState();setState(cloudState)}catch{setState(initialState);setEntered(false)}}} onDeleteAccount={async()=>{try{await deleteCustomerAccount();setState(initialState);setAdminAuthenticated(false);setEntered(false);Alert.alert('تم حذف الحساب','حُذفت بيانات الحساب وأزيلت بيانات التعريف من سجلات الطلبات المحفوظة.')}catch(error:any){Alert.alert('تعذر حذف الحساب',error?.message||'حاول مرة أخرى بعد تسجيل الدخول.')}}} onAuth={()=>openAuth(state.registered?'edit':'register')} onBranch={(b:string)=>{setBranch(b);setState(x=>({...x,branch:b}));notify(`تم اختيار ${b}`)}} onOrders={()=>setModal('orders')} onBranchList={()=>setModal('branches')} onAbout={()=>setModal('about')} onTerms={()=>setModal('terms')} onPrivacy={()=>setModal('privacy')}/>;
  return <FontScaleContext.Provider value={state.fontScale}><SafeAreaView style={s.screen}><StatusBar barStyle={activeScheme==='dark'?'light-content':'dark-content'}/><View style={{flex:1}}><TransitionScreen key={tab}>{current}</TransitionScreen></View>
  <View style={{height:82,alignItems:'center',justifyContent:'center',backgroundColor:'transparent',paddingHorizontal:12,paddingBottom:5}}><BlurView intensity={activeScheme==='dark'?55:75} tint={activeScheme==='dark'?'dark':'light'} style={{width:'100%',maxWidth:560,height:64,borderWidth:1.2,borderColor:C.border,borderTopColor:activeScheme==='dark'?'rgba(255,255,255,0.28)':'rgba(255,255,255,0.95)',borderBottomColor:activeScheme==='dark'?'rgba(255,255,255,0.05)':'rgba(226,232,240,0.7)',borderRadius:32,overflow:'hidden',elevation:10,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:8,backgroundColor:C.surface,...(Platform.OS==='web'?{backdropFilter:'blur(24px) saturate(190%)',WebkitBackdropFilter:'blur(24px) saturate(190%)'}:{})}}>
   <TabButton icon="home" label="الرئيسية" activeColor="#1E40AF" activeBg="rgba(30,64,175,0.14)" active={tab==='home'} onPress={()=>goTab('home')}/>
-  <TabButton icon="restaurant" label="القائمة" activeColor="#DC2626" activeBg="rgba(220,38,38,0.14)" active={tab==='menu'} onPress={()=>goTab('menu')}/>
+  <TabButton icon="restaurant" label="القائمة" color="#991B1B" activeColor="#991B1B" activeBg="rgba(153,27,27,0.14)" alwaysShowLabel active={tab==='menu'} onPress={()=>goTab('menu')}/>
   <TabButton icon="search" label={"بحث"} activeColor="#0284C7" activeBg="rgba(2,132,199,0.14)" active={false} onPress={openSearch}/>
   <View style={{width:52,flexShrink:0}}/>
   <TabButton icon="gift" label="المكافآت" color="#D97706" activeColor="#D97706" activeBg="rgba(217,119,6,0.16)" active={tab==='rewards'} onPress={()=>goTab('rewards')}/>
@@ -397,17 +488,33 @@ triggerDeviceNotification({
  )}
  {!!toast&&<View style={{position:'absolute',bottom:88,alignSelf:'center',backgroundColor:C.navy,paddingVertical:12,paddingHorizontal:18,borderRadius:24}}><Txt style={{color:C.white,fontWeight:'700'}}>{toast}</Txt></View>}
  {popup&&<Popup notice={popup} onPress={()=>openNotice(popup)} onClose={closePopup}/>}
- <Modal visible={modal!=='none'} animationType="slide" presentationStyle={modal==='admin'?'fullScreen':'pageSheet'} onRequestClose={goBack}><SafeAreaView style={{flex:1,backgroundColor:C.cream}}><View style={{paddingHorizontal:16,paddingVertical:12,backgroundColor:C.solidSurface,borderBottomWidth:1,borderColor:C.border,flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}><Pressable accessibilityRole="button" accessibilityLabel="إغلاق" onPress={goBack} style={{minWidth:44,minHeight:44,justifyContent:'center',alignItems:'flex-start'}}><Ionicons name="close" size={24} color={C.muted}/></Pressable><Txt style={{fontFamily:fontRuqaaBold,fontWeight:'700',fontSize:22,lineHeight:30,color:C.navy,textAlign:'center'}}>{modal==='terms'?'الشروط والأحكام':modal==='privacy'?'سياسة الخصوصية':modal==='product'?'تخصيص المنتج':modal==='editCart'?'تعديل الصنف':modal==='cart'?'السلة وإتمام الطلب':modal==='auth'?'حسابك':modal==='admin'?'لوحة إدارة الرشيدي':modal==='orders'?'متابعة الطلبات':modal==='notifications'?'الإشعارات':modal==='branches'?'فروعنا':modal==='about'?'عن طيور الرشيدي':'الرشيدي'}</Txt><View style={{width:44}}/></View>
+ <Modal visible={modal!=='none'} animationType="slide" presentationStyle={modal==='admin'?'fullScreen':'pageSheet'} onRequestClose={goBack}><SafeAreaView style={{flex:1,backgroundColor:C.cream}}><View style={{paddingHorizontal:16,paddingVertical:12,backgroundColor:C.solidSurface,borderBottomWidth:1,borderColor:C.border,flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}><Pressable accessibilityRole="button" accessibilityLabel="إغلاق" onPress={goBack} style={{minWidth:44,minHeight:44,justifyContent:'center',alignItems:'flex-start'}}><Ionicons name="close" size={24} color={C.muted}/></Pressable><Txt style={{fontFamily:fontRuqaaBold,fontWeight:'700',fontSize:22,lineHeight:30,color:C.navy,textAlign:'center'}}>{modal==='terms'?'الشروط والأحكام':modal==='privacy'?'سياسة الخصوصية':modal==='product'?'تخصيص المنتج':modal==='editCart'?'تعديل الصنف':modal==='cart'?'السلة وإتمام الطلب':modal==='auth'?'حسابك':modal==='admin'?'لوحة إدارة الرشيدي':modal==='orders'?'متابعة الطلبات':modal==='feedback'?'تقييم الطلب':modal==='notifications'?'الإشعارات':modal==='branches'?'فروعنا':modal==='about'?'عن طيور الرشيدي':'الرشيدي'}</Txt><View style={{width:44}}/></View>
  {modal==='product'&&product&&<ProductCustomizationSheet product={product} onAdd={(q:number,size:string,opts:string[],note:string,unit:string,prep:string,subOption:string)=>{addToCart(product,q,size,opts,note,unit,prep,subOption);setModal('none')}}/>}
  {modal==='editCart'&&product&&editingLine&&<ProductCustomizationSheet product={product} initialLine={editingLine} onAdd={(q:number,size:string,opts:string[],note:string,unit:string,prep:string,subOption:string)=>editCartLine(editingLine.id,product,q,size,opts,note,unit,prep,subOption)}/>}
   {modal==='cart'&&<CartScreen state={state} setState={setState} onCheckout={checkout} branch={branch} delivery={delivery} deliveryLocation={state.deliveryLocation} onDeliveryLocationChange={(location:any)=>setState(x=>({...x,deliveryLocation:location}))} onAuth={()=>openAuth('register','cart')} onEdit={(line:CartLine)=>{const selectedProduct=state.products.find(item=>item.id===line.productId);if(!selectedProduct){Alert.alert('تعذر تعديل الصنف','المنتج غير موجود في القائمة الحالية.');return}setProduct(selectedProduct);setEditingLine(line);setModal('editCart')}}/>}
  {modal==='auth'&&<AuthScreen mode={authMode} onMode={setAuthMode} onClose={()=>setModal('none')} onAdminLogin={async(email:string,password:string)=>{await signInAdmin(email,password);setAdminAuthenticated(true);setModal('admin')}} state={state} setState={setState} notify={notify}/>}
  {modal==='admin'&&adminAuthenticated&&<DashboardScreen state={state} setState={setState} notify={notify} onClose={closeAdmin} firebaseStatus={firebaseStatus} initialTab={adminDashboardTab} onProductChange={(p:Product)=>saveProductToFirestore(p).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ المنتج سحابياً')})} onProductDelete={(id:string)=>deleteProductFromFirestore(id).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف المنتج سحابياً')})} onBannersChange={(b:any[])=>saveBannersToFirestore(b).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ البانرات سحابياً')})} onShowcaseChange={(config:RashidiShowcaseConfig)=>saveShowcaseToFirestore(config).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ إعدادات سفرة الرشيدي سحابياً')})} onStoriesChange={(stories:any[])=>saveStoriesToFirestore(stories).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الستوريز سحابياً')})} onCategoryImagesChange={(images:Record<string,string>)=>saveCategoryImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الأقسام سحابياً')})} onBranchImagesChange={(images:Record<string,string>)=>saveBranchImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الفروع سحابياً')})} onBadgesChange={(badges:any[])=>saveBadgesToFirestore(badges).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الشارات سحابياً')})} onLoyaltyChange={(v:any)=>saveLoyaltyToFirestore(v).then(()=>setFirebaseStatus('connected')).catch((error)=>{setFirebaseStatus('error');notify('تعذر حفظ إعدادات الولاء سحابياً');throw error})} onOrderStatus={(id:string,status:string,phone:string,email:string)=>updateFirestoreOrderStatus(id,status,phone,email).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ حالة الطلب سحابياً')})} onCouponChange={(c:any)=>saveCouponToFirestore(c).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الكوبون سحابياً')})} onCouponDelete={(code:string)=>deleteCouponFromFirestore(code).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف الكوبون سحابياً')})} onBroadcast={(id:string,title:string,message:string,couponCode:string)=>broadcastPromotionToFirestore(id,title,message,couponCode).then(()=>setFirebaseStatus('connected')).catch((error)=>{setFirebaseStatus('error');throw error})} onStoreStatusChange={(s:any)=>saveStoreStatusToFirestore(s).then(()=>notify('تم تحديث حالة استقبال الطلبات')).catch(()=>notify('تعذر حفظ حالة المتجر'))}/>}
- {modal==='orders'&&<OrdersScreen state={state} registered={state.registered} onRepeat={(order:any)=>{const lines:CartLine[]=order.items.filter((line:CartLine)=>state.products.find(x=>x.id===line.productId)?.available).map((line:CartLine)=>({...line,id:`repeat-${Date.now()}-${Math.random()}`,options:[...line.options]}));if(!lines.length)return Alert.alert('المنتجات غير متاحة','لا توجد منتجات من هذا الطلب متاحة حالياً.');setState(x=>({...x,cart:[...x.cart,...lines]}));setModal('cart');notify('أعدنا المنتجات المتاحة إلى السلة')}}/>}
+ {modal==='orders'&&<OrdersScreen state={state} registered={state.registered} canRate={!adminAuthenticated} onRate={(order:Order)=>{setFeedbackOrder(order);setFeedbackReturnTo('orders');setModal('feedback')}} onRepeat={(order:any)=>{const lines:CartLine[]=order.items.filter((line:CartLine)=>state.products.find(x=>x.id===line.productId)?.available).map((line:CartLine)=>({...line,id:`repeat-${Date.now()}-${Math.random()}`,options:[...line.options]}));if(!lines.length)return Alert.alert('المنتجات غير متاحة','لا توجد منتجات من هذا الطلب متاحة حالياً.');setState(x=>({...x,cart:[...x.cart,...lines]}));setModal('cart');notify('أعدنا المنتجات المتاحة إلى السلة')}}/>}
+ {modal==='feedback'&&feedbackOrder&&<OrderFeedbackScreen order={feedbackOrder} onLater={()=>{setFeedbackOrder(null);setModal(feedbackReturnTo)}} onSubmit={async feedback=>{await submitOrderFeedback(feedbackOrder.docId||feedbackOrder.id,feedback.rating,feedback.comment,feedback.issueType);setState(current=>({...current,orders:current.orders.map(order=>(order.docId||order.id)===(feedbackOrder.docId||feedbackOrder.id)?{...order,feedbackSubmitted:true,feedbackRating:feedback.rating,feedbackIssueType:feedback.issueType}:order)}));setFeedbackOrder(null);setModal(feedbackReturnTo);notify('شكراً لتقييمك، رأيك يساعدنا على التحسن')}}/>}
  {modal==='notifications'&&<NotificationCenter state={state} onOpen={openNotice} onClear={()=>{const allIds=(state.notices||[]).map((n:any)=>n.id);markAllNoticesAsCleared(allIds);setState((x:any)=>({...x,notices:[]}));notify('تم مسح جميع الإشعارات بنجاح')}} onDeleteNotice={(id:string)=>{markNoticeAsCleared(id);setState((x:any)=>({...x,notices:(x.notices||[]).filter((n:any)=>n.id!==id)}));notify('تم حذف الإشعار')}} onExplore={()=>{setModal('none');setTab('menu')}}/>}
  {modal==='branches'&&<BranchesScreen state={state} setState={setState} onBranchImagesChange={(images:Record<string,string>)=>saveBranchImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الفروع سحابياً')})} notify={notify} adminAuthenticated={adminAuthenticated}/>}
  {modal==='about'&&<AboutScreen/>}{modal==='terms'&&<TermsScreen/>}{modal==='privacy'&&<PrivacyScreen/>}
  </SafeAreaView></Modal>
+ <Modal visible={showCartReminder&&modal==='none'&&!showNotificationPrompt&&!popup} transparent animationType="fade" onRequestClose={()=>setShowCartReminder(false)}>
+   <View style={{flex:1,backgroundColor:'rgba(15,23,42,0.68)',justifyContent:'center',alignItems:'center',padding:20}}>
+     <View style={{backgroundColor:C.surface,borderRadius:24,padding:22,width:'100%',maxWidth:360,alignItems:'center',elevation:10,shadowColor:'#000',shadowOffset:{width:0,height:8},shadowOpacity:0.25,shadowRadius:16,borderWidth:1,borderColor:C.border}}>
+       <View style={{width:62,height:62,borderRadius:22,backgroundColor:'rgba(153,27,27,0.10)',alignItems:'center',justifyContent:'center',marginBottom:14}}>
+         <Ionicons name="cart-outline" size={31} color="#991B1B"/>
+       </View>
+       <Txt style={{fontSize:18,fontWeight:'900',color:C.navy,textAlign:'center',marginBottom:8}}>سلتك لسه مستنياك</Txt>
+       <Txt style={{fontSize:13,color:C.ink,textAlign:'center',lineHeight:21,marginBottom:18}}>أضفت منتجات للسلة ولم تكمل الطلب. يمكنك الرجوع إليها ومتابعة طلبك في أي وقت.</Txt>
+       <View style={{width:'100%',gap:10}}>
+         <Button title="متابعة الطلب" onPress={()=>{setShowCartReminder(false);setModal('cart')}}/>
+         <Button title="ليس الآن" secondary onPress={()=>setShowCartReminder(false)}/>
+       </View>
+     </View>
+   </View>
+ </Modal>
  <Modal visible={showNotificationPrompt} transparent animationType="fade">
    <View style={{flex:1,backgroundColor:'rgba(15,23,42,0.68)',justifyContent:'center',alignItems:'center',padding:20}}>
      <View style={{backgroundColor:C.surface,borderRadius:24,padding:22,width:'100%',maxWidth:360,alignItems:'center',elevation:10,shadowColor:'#000',shadowOffset:{width:0,height:8},shadowOpacity:0.25,shadowRadius:16,borderWidth:1,borderColor:C.border}}>
@@ -426,7 +533,8 @@ triggerDeviceNotification({
            onPress={async () => {
              setShowNotificationPrompt(false);
              await AsyncStorage.setItem('@rashidi_notif_prompt_seen', 'true').catch(()=>{});
-             await requestNotificationPermission();
+             const permission=await requestNotificationPermission();
+             setNotificationPermissionGranted(permission.granted);
              await triggerDeviceNotification({
                title: 'طيور الرشيدي 🍗',
                body: 'تم تفعيل إشعارات هاتفك بنجاح! ستصلك هنا تنبيهات الطلبات والعروض فوراً.',
@@ -449,20 +557,20 @@ triggerDeviceNotification({
  </Modal></SafeAreaView></FontScaleContext.Provider>;
 }
 function TransitionScreen({children}:any){const progress=useRef(new Animated.Value(0)).current;useEffect(()=>{progress.setValue(0);const animation=Animated.timing(progress,{toValue:1,duration:260,easing:Easing.out(Easing.cubic),useNativeDriver:true});animation.start();return()=>animation.stop()},[progress]);return <Animated.View style={{flex:1,opacity:progress,transform:[{translateY:progress.interpolate({inputRange:[0,1],outputRange:[8,0]})}]}}>{children}</Animated.View>}
-function TabButton({icon,label,active,onPress,color,activeColor,activeBg}:any){
+function TabButton({icon,label,active,onPress,color,activeColor,activeBg,alwaysShowLabel=false}:any){
   const scale=useRef(new Animated.Value(active?1.08:1)).current;
   useEffect(()=>{
     Animated.spring(scale,{toValue:active?1.08:1,useNativeDriver:true,speed:24,bounciness:4}).start();
   },[active,scale]);
   const c = active ? (activeColor || C.blue) : (color || C.muted);
-  const bg = active ? (activeBg || 'rgba(23,74,156,0.14)') : 'transparent';
+  const bg = active ? (activeBg || 'rgba(23,74,156,0.14)') : (alwaysShowLabel ? 'rgba(153,27,27,0.07)' : 'transparent');
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{selected:active}}
       onPress={onPress}
-      style={{flex:1,alignItems:'center',justifyContent:'center',minHeight:50}}>
+      style={{flex:alwaysShowLabel?1.12:1,alignItems:'center',justifyContent:'center',minHeight:50}}>
       <Animated.View
         style={{
           borderRadius:16,
@@ -475,7 +583,7 @@ function TabButton({icon,label,active,onPress,color,activeColor,activeBg}:any){
         }}>
         <Ionicons name={icon} size={active ? 21 : 23} color={c}/>
       </Animated.View>
-      {active && (
+      {(active || alwaysShowLabel) && (
         <Txt numberOfLines={1} style={{fontSize:9.5,color:c,fontWeight:'900',textAlign:'center',marginTop:2}}>
           {label}
         </Txt>
@@ -635,7 +743,7 @@ function AuthScreen({mode,onMode,onClose,onAdminLogin,state,setState,notify}:any
     </ScrollView>
   );
 }
-function OrdersScreen({state,registered,onRepeat}:any){
+function OrdersScreen({state,registered,canRate,onRate,onRepeat}:any){
   const sortedOrders = [...(state.orders||[])].sort((a:any,b:any)=>(b.createdAt||0)-(a.createdAt||0));
   return <ScrollView contentContainerStyle={s.scroll}>{!sortedOrders.length?<View style={[s.card,{alignItems:'center',padding:32}]}><Txt style={{fontSize:38}}>📦</Txt><Txt style={{fontWeight:'900',marginTop:10}}>لا توجد طلبات حتى الآن</Txt></View>:sortedOrders.map((o:any)=>{
     const isPending=isOrderPending(o?.status);
@@ -655,6 +763,8 @@ function OrdersScreen({state,registered,onRepeat}:any){
       <Txt style={{marginTop:8,fontWeight:'900',color:C.action,fontSize:13}}>⚖️ الحساب النهائي بالوزن عند الاستلام</Txt>
       <Txt style={[s.small,{marginTop:6}]}>{o.items.map((i:CartLine)=>`${i.name} × ${i.quantity}`).join('، ')}</Txt>
       <Txt style={[s.small,{marginTop:5}]}>العنوان: {o.address} · {o.payment} · {o.schedule}</Txt>
+      {canRate&&isDelivered&&!o.feedbackSubmitted&&<Button title="قيّم طلبك" onPress={()=>onRate(o)} style={{marginTop:10}}/>}
+      {canRate&&isDelivered&&o.feedbackSubmitted&&<Txt style={{fontSize:12,color:C.green,fontWeight:'700',marginTop:10}}>تم استلام تقييمك · {o.feedbackRating}/5 نجوم</Txt>}
       {registered&&<Button title="إعادة الطلب" secondary onPress={()=>onRepeat(o)} style={{marginTop:10}}/>}
     </View>;
   })}</ScrollView>;

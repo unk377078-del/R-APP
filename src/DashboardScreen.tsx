@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import { Alert,Image,Linking,Modal,Platform,Pressable,ScrollView,StyleSheet,View } from 'react-native';
-import { AppNotice,AppStory,BadgeOption,Banner,CartLine,Coupon,Order,Product,categories as productCategories,isOrderPending,RashidiShowcaseConfig,ShowcaseCard,ShowcasePreset,defaultShowcaseConfig } from './models';
+import { AppNotice,AppStory,BadgeOption,Banner,CartLine,Coupon,CustomOffer,Order,Product,categories as productCategories,isOrderPending,RashidiShowcaseConfig,ShowcaseCard,ShowcasePreset,defaultShowcaseConfig } from './models';
 import { AppState,defaultStories } from './store';
 import { C,fontRuqaaBold,s } from './theme';
 import { branchDetails,getBranchImageSource,images,productImageKeys } from './nativeAssets';
@@ -10,7 +10,7 @@ import * as Haptics from 'expo-haptics';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastImage } from './FastImage';
 import { fetchCloudMediaLibrary, addMediaToCloudLibrary, deleteMediaFromCloudLibrary, CloudMediaItem } from './cloudMedia';
-import { refreshFirestoreData, subscribeOrders, saveShowcaseToFirestore, saveStoriesToFirestore } from './firebaseStore';
+import { refreshFirestoreData, subscribeOrders, saveShowcaseToFirestore, saveStoriesToFirestore, saveCustomOffersToFirestore } from './firebaseStore';
 import { changeAdminPassword } from './adminAuth';
 import { Button,Chip,Field,ScreenTitle,Txt,formatItemNaturalTitle } from './ui';
 import { birdPrepGroups,birdPrepText } from './preparation';
@@ -19,16 +19,25 @@ import { DashboardChartsTab, SummaryCharts } from './DashboardCharts';
 import { printFullOrder } from './printOrder';
 const money=(n:number)=>`${Math.round(n)} ج.م`;
 function confirmAction(title:string,message:string,onConfirm:()=>void){if(Platform.OS==='web'){if(typeof window!=='undefined'&&typeof window.confirm==='function'){if(window.confirm(`${title}\n\n${message}`))onConfirm()}else{onConfirm()}}else{Alert.alert(title,message,[{text:'إلغاء',style:'cancel'},{text:'حذف',style:'destructive',onPress:onConfirm}])}}
-const tabs=['الملخص','الرسوم البيانية','المنتجات','عروض التوفير 🔥','مكتبة السحابة ☁️','سفرة الرشيدي 🍗','الستوريز ⭐','الأقسام','الفروع','الرئيسية','الطلبات','العملاء','الولاء','الشارات','البث','الكوبونات','كلمة مرور الإدارة'];
+const tabs=['الملخص','الرسوم البيانية','المنتجات','عروض التوفير 🔥','مكتبة السحابة ☁️','سفرة الرشيدي 🍗','الأقسام','الفروع','الرئيسية','الطلبات','العملاء','الولاء','الشارات','البث','الكوبونات','كلمة مرور الإدارة'];
 const completedOrder=(order:Order)=>/تم التسليم|مكتمل/.test(order.status);
+const normalizeCustomerPhone=(phone:string)=>{
+  const digits=String(phone||'').replace(/\D/g,'');
+  if(digits.startsWith('20')&&digits.length>=12)return `0${digits.slice(2)}`;
+  if(digits.startsWith('0020')&&digits.length>=14)return `0${digits.slice(4)}`;
+  return digits;
+};
 function buildCustomerInsights(orders:Order[]){
  const customers=new Map<string,{id:string;name:string;phone:string;email:string;orders:Order[];lastPurchase:number;spent:number;products:Map<string,number>}>();
- orders.filter(completedOrder).forEach(order=>{
-  const phone=String(order.phone||'').replace(/\D/g,'');const email=String(order.email||'').trim().toLowerCase();
-  const id=order.customerDocumentId||phone||email||order.id;let customer=customers.get(id);
+  orders.filter(completedOrder).forEach(order=>{
+   const phone=normalizeCustomerPhone(order.phone||'');
+   const email=String(order.email||'').trim().toLowerCase();
+   const id=phone?`phone:${phone}`:(email?`email:${email}`:(order.customerDocumentId?`account:${order.customerDocumentId}`:`order:${order.id}`));
+   let customer=customers.get(id);
   if(!customer){customer={id,name:order.customer||'عميل',phone:order.phone||'',email:order.email||'',orders:[],lastPurchase:0,spent:0,products:new Map()};customers.set(id,customer)}
-  customer.orders.push(order);customer.lastPurchase=Math.max(customer.lastPurchase,order.createdAt);customer.spent+=order.total;
-  order.items.forEach(line=>customer.products.set(line.name,(customer.products.get(line.name)||0)+line.quantity));
+   customer.orders.push(order);customer.lastPurchase=Math.max(customer.lastPurchase,order.createdAt);
+   customer.spent+=order.total;
+   order.items.forEach(line=>customer.products.set(line.name,(customer.products.get(line.name)||0)+line.quantity));
   if((!customer.name||customer.name==='عميل')&&order.customer)customer.name=order.customer;
   if(!customer.phone&&order.phone)customer.phone=order.phone;if(!customer.email&&order.email)customer.email=order.email;
  });
@@ -944,7 +953,7 @@ const deliveredOrders=orders.filter((order:Order)=>/تم التسليم|مكتم
    <Button title="اختيار صورة من الجهاز" secondary onPress={async()=>{try{const uri=await pickCompressedImage();if(uri){const next={...(state.categoryImages||{}),[categoryName]:uri};setState((current:AppState)=>({...current,categoryImages:next}));onCategoryImagesChange?.(next);notify(`تم تحديث صورة قسم ${categoryName}`)}}catch(error:any){Alert.alert("تعذر تجهيز الصورة",error?.message||"اختر صورة أخرى.")}}}/></View>})}</>}
  {tab==='الفروع'&&<><ScreenTitle title="إدارة صور الفروع" subtitle="تحديث وتخصيص صور الفروع في أسفل الصفحة الرئيسية وصفحة الفروع"/>{branchDetails.map((branch)=>{const currentCustom=state.branchImages?.[branch.name]||state.branchImages?.[branch.image];const displaySource=getBranchImageSource(branch,state.branchImages);return <View key={branch.name} style={s.card}><View style={s.row}><View style={{backgroundColor:C.action,borderRadius:8,paddingHorizontal:8,paddingVertical:3}}><Txt style={{color:C.actionText,fontWeight:'900',fontSize:11}}>{branch.tag}</Txt></View><Txt style={{fontWeight:'900',fontSize:16,color:C.navy}}>{branch.name}</Txt></View><Txt style={[s.small,{marginTop:2,marginBottom:8}]}>{branch.address} · {branch.phone}</Txt><View style={{borderRadius:16,overflow:'hidden',backgroundColor:C.surfaceAlt,borderWidth:1,borderColor:C.border,marginBottom:10}}><Image source={displaySource} resizeMode="cover" style={{width:'100%',height:140}}/><View style={{padding:8,backgroundColor:C.surface,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'}}><Txt style={{fontSize:11,fontWeight:'800',color:C.navy}}>المعاينة الحالية للفرع</Txt><Txt style={[s.small,{fontSize:10}]}>{currentCustom?(currentCustom.startsWith('data:')?'صورة مرفوعة من الجهاز':currentCustom.startsWith('http')?'رابط مباشر URL':`صورة (${currentCustom})`):'الصورة الافتراضية'}</Txt></View></View><Txt style={{fontWeight:'700',fontSize:12,color:C.navy,marginTop:4}}>اختيار من صور المتجر الجاهزة</Txt><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:8,marginTop:6,marginBottom:10}}>{['branch-camp','branch-smouha','branch-bahary','hero-chicken','hero-marinated','brand-logo'].map((imageKey:string)=><Pressable key={imageKey} accessibilityRole="button" onPress={()=>{const next={...(state.branchImages||{}),[branch.name]:imageKey};setState((current:AppState)=>({...current,branchImages:next}));onBranchImagesChange?.(next);notify(`تم تحديث صورة ${branch.name}`)}} style={{width:74,height:54,borderRadius:10,overflow:'hidden',borderWidth:currentCustom===imageKey?2:1,borderColor:currentCustom===imageKey?C.red:C.line}}><Image source={images[imageKey]} resizeMode="cover" style={{width:'100%',height:'100%'}}/></Pressable>)}</ScrollView><Button title="☁️ اختيار من مكتبة السحابة" secondary onPress={()=>openCloudPicker(`اختيار صورة لـ ${branch.name}`, (url: string)=>{const next={...(state.branchImages||{}),[branch.name]:url};setState((curr:any)=>({...curr,branchImages:next}));onBranchImagesChange?.(next);notify(`تم تحديث صورة ${branch.name}`);})} style={{marginBottom:8}}/><Button title="⚡ رفع صورة الفرع للسحابة فوراً" onPress={async()=>{try{const url=await pickAndUploadToCloud(branch.name,"branch");if(url){const next={...(state.branchImages||{}),[branch.name]:url};setState((curr:any)=>({...curr,branchImages:next}));onBranchImagesChange?.(next);notify(`تم رفع وتحديث صورة ${branch.name}`)}}catch(e:any){Alert.alert("تعذر الرفع",e?.message)}}} style={{backgroundColor:C.action,marginBottom:8}}/>
    <Field label="أو رابط مباشر لصورة الفرع (URL)" value={currentCustom?.startsWith('http')?currentCustom:''} onChangeText={(url:string)=>{const next={...(state.branchImages||{}),[branch.name]:url.trim()};setState((current:AppState)=>({...current,branchImages:next}));onBranchImagesChange?.(next)}} placeholder="https://.../branch.jpg"/>{!!currentCustom&&<Pressable onPress={()=>{const next={...(state.branchImages||{})};delete next[branch.name];delete next[branch.image];setState((current:AppState)=>({...current,branchImages:next}));onBranchImagesChange?.(next);notify(`تمت استعادة الصورة الافتراضية لـ ${branch.name}`)}} style={{paddingVertical:6,marginBottom:6}}><Txt style={{color:C.red,fontSize:12,fontWeight:'800'}}>إزالة الصورة المخصصة والعودة للافتراضية</Txt></Pressable>}<Button title="اختيار صورة من الجهاز" secondary onPress={async()=>{try{const uri=await pickCompressedImage();if(uri){const next={...(state.branchImages||{}),[branch.name]:uri};setState((current:AppState)=>({...current,branchImages:next}));onBranchImagesChange?.(next);notify(`تم تحديث صورة ${branch.name}`)}}catch(error:any){Alert.alert("تعذر تجهيز الصورة",error?.message||"اختر صورة أخرى.")}}}/></View>})}</>}
- {tab==='عروض التوفير 🔥'&&<OffersManagerTab state={state} setState={setState} onProductChange={onProductChange} notify={notify}/>}
+ {tab==='عروض التوفير 🔥'&&<OffersManagerTab state={state} setState={setState} onProductChange={onProductChange} notify={notify} openCloudPicker={openCloudPicker}/>}
  {tab==='الرئيسية'&&<><ScreenTitle title="منتجات شبكة الرئيسية" subtitle={`${featuredCount} من ٨ منتجات مثبتة`}/>{state.products.map((product:Product)=><View key={product.id} style={[s.card,s.row]}><Toggle label="إظهار في الشبكة الرئيسية" value={!!product.featured} onChange={()=>setFeatured(product)}/><View style={{flex:1,alignItems:'flex-end'}}><Txt style={{fontWeight:'900'}}>{product.name}</Txt><Txt style={s.small}>{money(product.price)}</Txt></View></View>)}</>}
  <View style={[s.card,s.row,{paddingVertical:10,marginBottom:4}]}><Txt style={{color:firebaseStatus==='connected'?C.green:firebaseStatus==='error'?C.red:C.muted,fontWeight:'800'}}>{firebaseStatus==='connected'?'● متصل بالسحابة المركزية':firebaseStatus==='connecting'?'◌ جارٍ الاتصال بالسحابة…':firebaseStatus==='error'?'! تعذّر الاتصال أو لم تسمح القواعد بالقراءة':'○ السحابة غير مهيأة؛ البيانات محلية'}</Txt><Txt style={s.small}>قاعدة المنتجات</Txt></View><Button title={syncing ? "جارٍ التحديث…" : "مزامنة الآن"} secondary disabled={syncing} onPress={async()=>{setSyncing(true);try{await refreshFirestoreData();notify("تم تحديث البيانات السحابية")}catch{notify("تعذرت المزامنة. تحقق من الاتصال بالسحابة")}finally{setSyncing(false)}}}/> 
  {(tab==='مكتبة السحابة ☁️'||tab==='مكتبة الصور')&&<MediaLibraryTab notify={notify} state={state} setState={setState} onProductChange={onProductChange} onBannersChange={onBannersChange} onStoriesChange={onStoriesChange} onCategoryImagesChange={onCategoryImagesChange} onBranchImagesChange={onBranchImagesChange}/>}
@@ -1084,7 +1093,6 @@ const deliveredOrders=orders.filter((order:Order)=>/تم التسليم|مكتم
   )}
  </>}
  {(tab==='سفرة الرشيدي 🍗'||tab==='سفرة الرشيدي'||tab==='البانرات')&&<ShowcaseAdminTab state={state} setState={setState} notify={notify} onShowcaseChange={onShowcaseChange} openCloudPicker={openCloudPicker}/>}
-  {tab==='الستوريز ⭐'&&<StoriesAdminTab state={state} setState={setState} notify={notify} onStoriesChange={onStoriesChange} openCloudPicker={openCloudPicker}/>}
  {tab==='الشارات'&&<><ScreenTitle title="إدارة الشارات التسويقية" subtitle="أنشئ شارات بألوان البراند واربطها بالمنتجات"/><View style={s.card}><Field label="اسم الشارة" value={badgeName} onChangeText={setBadgeName} placeholder="مثال: طازج يومياً"/><View style={[s.row,{justifyContent:'flex-end',gap:8,marginVertical:8}]}>{['#237A57','#1E3A8A','#DC2626','#D97706','#663399','#168A83'].map((color:string)=><Pressable key={color} accessibilityRole="button" accessibilityLabel="لون الشارة" onPress={()=>setBadgeColor(color)} style={{width:36,height:36,borderRadius:18,backgroundColor:color,borderWidth:badgeColor===color?3:1,borderColor:badgeColor===color?C.ink:C.line}}/>)}</View><Button title="إضافة الشارة" onPress={()=>{const name=badgeName.trim();if(!name)return Alert.alert('اسم الشارة مطلوب','اكتب اسم الشارة أولاً.');if((state.badges||[]).some((item:BadgeOption)=>item.name===name))return Alert.alert('الشارة موجودة','اختر اسماً مختلفاً.');const next=[...(state.badges||[]),{name,color:badgeColor}];setState((current:AppState)=>({...current,badges:next}));onBadgesChange?.(next);setBadgeName('')}}/></View>{(state.badges||[]).map((badge:BadgeOption)=><View key={badge.name} style={[s.card,s.row]}><Pressable onPress={()=>confirmAction('حذف الشارة',`حذف الشارة «${badge.name}»؟`,()=>{const next=(state.badges||[]).filter((item:BadgeOption)=>item.name!==badge.name);setState((current:AppState)=>({...current,badges:next}));onBadgesChange?.(next);notify('تم حذف الشارة')})} style={{padding:10,minHeight:44,justifyContent:'center'}}><Txt style={{color:C.red,fontWeight:'800'}}>حذف</Txt></Pressable><View style={{backgroundColor:badge.color,borderRadius:14,paddingHorizontal:12,paddingVertical:7}}><Txt style={{color:C.white,fontWeight:'900'}}>{badge.name}</Txt></View></View>)}</>}
  {tab==='الولاء'&&<LoyaltySettings state={state} setState={setState} onSave={onLoyaltyChange} notify={notify}/>}
  {tab==='البث'&&<><ScreenTitle title="إشعارات العملاء" subtitle="معاينة وبث رسائل العروض والطلبات"/><View style={s.card}><Field label="عنوان الإشعار" value={name} onChangeText={setName} placeholder="عرض جديد من الرشيدي"/><Field label="نص الإشعار" value={broadcast} onChangeText={setBroadcast} placeholder="اكتب تفاصيل العرض أو تحديث الطلب…"/><Field label="كود الخصم (اختياري)" value={broadcastCoupon} onChangeText={setBroadcastCoupon} placeholder="RASHIDI10"/><Button title="معاينة" secondary onPress={()=>Alert.alert(name||'الرشيدي ماركت',broadcast||'رسالة العرض')}/><Button title={sendingBroadcast?'جارٍ الإرسال…':'بث الإشعار الآن'} disabled={sendingBroadcast} onPress={async()=>{if(!broadcast.trim())return Alert.alert('رسالة ناقصة','اكتب نص الإشعار قبل الإرسال.');setSendingBroadcast(true);try{const id=`promo_${Date.now()}`;if(onBroadcast)await onBroadcast(id,name||'الرشيدي ماركت',broadcast,broadcastCoupon.trim());else addNotice(name||'الرشيدي ماركت',broadcast);setName('');setBroadcast('');setBroadcastCoupon('');notify('تم بث الإشعار للعملاء')}catch{notify('تعذر بث الإشعار. تحقق من الاتصال بالسحابة.')}finally{setSendingBroadcast(false)}}} style={{marginTop:8}}/><Txt style={[s.small,{marginTop:9}]}>يُحفظ الإشعار سحابياً ويظهر لمستخدمي التطبيق أثناء فتحه. إشعار الهاتف عند إغلاق التطبيق يتطلب خدمة Push وخلفية.</Txt></View><Txt style={s.section}>إشعارات آخر ٢٤ ساعة</Txt>{state.notices.map((n:AppNotice)=><View key={n.id} style={s.card}><Txt style={{fontWeight:'900'}}>{n.title}</Txt><Txt style={s.small}>{n.message}</Txt><Txt style={s.small}>{new Date(n.createdAt).toLocaleString('ar-EG')}</Txt></View>)}</>}
@@ -1263,6 +1271,21 @@ ${itemsSummary}
           طريقة الدفع: <Txt style={{ fontWeight: '700', color: C.ink }}>{order.payment}</Txt> · موعد الاستلام: <Txt style={{ fontWeight: '700', color: C.ink }}>{order.schedule}</Txt>
         </Txt>
       </View>
+
+      {order.feedbackSubmitted && (
+        <View style={{ marginTop: 10, padding: 11, borderRadius: 13, backgroundColor: 'rgba(35,122,87,0.08)', borderWidth: 1, borderColor: 'rgba(35,122,87,0.25)' }}>
+          <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
+            <Txt style={{ color: C.green, fontWeight: '900' }}>{order.feedbackRating || 0}/5 ★</Txt>
+            <Txt style={{ color: C.navy, fontWeight: '900' }}>تقييم العميل</Txt>
+          </View>
+          {!!order.feedbackIssueType && (
+            <Txt style={{ color: C.red, fontSize: 12, fontWeight: '800', marginTop: 5 }}>
+              بلاغ: {{ product_quality: 'جودة المنتج', missing_items: 'طلب ناقص', delivery_delay: 'التوصيل', other: 'أخرى' }[order.feedbackIssueType] || 'مشكلة في الطلب'}
+            </Txt>
+          )}
+          {!!order.feedbackComment && <Txt style={{ color: C.ink, fontSize: 12, lineHeight: 19, marginTop: 5 }}>{order.feedbackComment}</Txt>}
+        </View>
+      )}
 
       {/* Quick Communication & Print Toolbar */}
       <View style={[s.row, { gap: 6, marginVertical: 8, justifyContent: 'space-between' }]}>
@@ -1615,9 +1638,16 @@ function ProductAdmin({product,onChange,onDelete,badges=[],onPickCloud}:any){
 }
 
 
-function OffersManagerTab({ state, setState, onProductChange, notify }: any) {
+function OffersManagerTab({ state, setState, onProductChange, notify, openCloudPicker }: any) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('الكل');
+  const [customTitle, setCustomTitle] = useState('');
+  const [customDescription, setCustomDescription] = useState('');
+  const [customImageUri, setCustomImageUri] = useState('');
+  const [customPrice, setCustomPrice] = useState('');
+  const [customOriginalPrice, setCustomOriginalPrice] = useState('');
+  const [customProductIds, setCustomProductIds] = useState<string[]>([]);
+  const customOffers: CustomOffer[] = state.customOffers || [];
 
   // Explicit offers sorted by offerOrder
   const offers = useMemo(() => {
@@ -1692,9 +1722,13 @@ function OffersManagerTab({ state, setState, onProductChange, notify }: any) {
     notify?.(`تمت إزالة «${p.name}» من العروض`);
   };
 
-  const updateOfferField = (productId: string, field: 'badge' | 'offerDescription', value: string) => {
+  const updateOfferField = (productId: string, field: 'badge' | 'offerDescription' | 'offerPrice' | 'offerOriginalPrice' | 'offerImageUri', value: string) => {
     const updatedProducts = state.products.map((p: Product) => {
       if (p.id === productId) {
+        if (field === 'offerPrice' || field === 'offerOriginalPrice') {
+          const numericValue = Number(value);
+          return { ...p, [field]: value.trim() && Number.isFinite(numericValue) ? numericValue : undefined };
+        }
         return { ...p, [field]: value };
       }
       return p;
@@ -1710,6 +1744,43 @@ function OffersManagerTab({ state, setState, onProductChange, notify }: any) {
         title="إدارة وترتيب عروض التوفير"
         subtitle={`${offers.length} عروض مفعّلة تظهر في سكشن العروض أعلى الأكثر طلباً بالتسلسل المحدد أدناه`}
       />
+
+      <View style={s.card}>
+        <Txt style={{fontSize:17,fontWeight:'900',color:C.navy,textAlign:'right',marginBottom:8}}>عرض مخصص بصورته وأكثر من صنف</Txt>
+        <Field label="عنوان العرض" value={customTitle} onChangeText={setCustomTitle} placeholder="مثال: سفرة العائلة"/>
+        <Field label="وصف العرض" value={customDescription} onChangeText={setCustomDescription} placeholder="مثال: فراخ + بانيه + متبلات بسعر خاص"/>
+        <Field label="سعر العرض" value={customPrice} onChangeText={setCustomPrice} placeholder="مثال: 499" keyboardType="decimal-pad"/>
+        <Field label="السعر السابق (اختياري)" value={customOriginalPrice} onChangeText={setCustomOriginalPrice} placeholder="مثال: 650" keyboardType="decimal-pad"/>
+        <Button title="اختيار صورة العرض من مكتبة السحابة" secondary onPress={()=>openCloudPicker?.('اختيار صورة العرض المخصص',(url:string)=>setCustomImageUri(url))}/>
+        <Field label="أو رابط مباشر لصورة العرض" value={customImageUri} onChangeText={setCustomImageUri} placeholder="https://.../offer.jpg"/>
+        {!!customImageUri&&<View style={{height:150,borderRadius:14,overflow:'hidden',marginVertical:8,borderWidth:1,borderColor:C.border}}><FastImage source={{uri:customImageUri}} resizeMode="cover" style={{width:'100%',height:'100%'}}/></View>}
+        <Txt style={{fontWeight:'900',color:C.navy,textAlign:'right',marginTop:6}}>اختر الأصناف داخل العرض</Txt>
+        <View style={{flexDirection:'row-reverse',flexWrap:'wrap',gap:6,marginVertical:8}}>
+          {state.products.slice(0,30).map((p:Product)=>(
+            <Chip key={p.id} label={p.name} selected={customProductIds.includes(p.id)} onPress={()=>setCustomProductIds((ids)=>ids.includes(p.id)?ids.filter(id=>id!==p.id):[...ids,p.id])}/>
+          ))}
+        </View>
+        <Button title="إضافة العرض المخصص وحفظه سحابياً" onPress={async()=>{
+          if(!customTitle.trim())return Alert.alert('بيانات ناقصة','اكتب عنوان العرض.');
+          if(!customImageUri.trim())return Alert.alert('الصورة مطلوبة','اختر صورة العرض من المكتبة أو أدخل رابطاً.');
+          const offer:CustomOffer={id:`offer-${Date.now()}`,title:customTitle.trim(),description:customDescription.trim(),imageUri:customImageUri.trim(),price:Number(customPrice)||undefined,originalPrice:Number(customOriginalPrice)||undefined,productIds:customProductIds,active:true,createdAt:Date.now()};
+          const next=[...customOffers,offer];
+          setState((cur:AppState)=>({...cur,customOffers:next}));
+          try{await saveCustomOffersToFirestore(next);notify?.('تم حفظ العرض المخصص سحابياً')}catch(e:any){Alert.alert('تعذر الحفظ',e?.message||'تحقق من الاتصال بالسحابة')}
+          setCustomTitle('');setCustomDescription('');setCustomImageUri('');setCustomPrice('');setCustomOriginalPrice('');setCustomProductIds([]);
+        }}/>
+        {customOffers.map((offer)=>(
+          <View key={offer.id} style={[s.card,{marginTop:10,padding:10}]}>
+            <Txt style={{fontWeight:'900',color:C.navy,textAlign:'right'}}>{offer.title}</Txt>
+            <Txt style={[s.small,{textAlign:'right'}]}>{offer.description||'بدون وصف'} · {offer.productIds.length} صنف</Txt>
+            <Pressable onPress={async()=>{
+              const next=customOffers.filter((item)=>item.id!==offer.id);
+              setState((cur:AppState)=>({...cur,customOffers:next}));
+              try{await saveCustomOffersToFirestore(next);notify?.('تم حذف العرض المخصص')}catch{}
+            }} style={{alignSelf:'flex-start',padding:6}}><Txt style={{color:C.red,fontWeight:'800'}}>حذف العرض</Txt></Pressable>
+          </View>
+        ))}
+      </View>
 
       {/* Overview Note */}
       <View style={[s.card, { backgroundColor: 'rgba(245,158,11,0.08)', borderColor: '#F59E0B', borderWidth: 1.5, marginBottom: 12 }]}>
@@ -1840,6 +1911,31 @@ function OffersManagerTab({ state, setState, onProductChange, notify }: any) {
                     value={product.offerDescription || product.subtitle || ''}
                     onChangeText={(text: string) => updateOfferField(product.id, 'offerDescription', text)}
                     placeholder="اكتب وصف العرض هنا (مثال: طازج ومتبل بخلطة خاصة، ذبح وتنظيف فوري)"
+                  />
+                  <Field
+                    label="سعر العرض"
+                    value={product.offerPrice?.toString() || ''}
+                    onChangeText={(text: string) => updateOfferField(product.id, 'offerPrice', text)}
+                    placeholder={`السعر الحالي: ${product.price} ج.م`}
+                    keyboardType="decimal-pad"
+                  />
+                  <Field
+                    label="السعر السابق أو السعر الأصلي"
+                    value={product.offerOriginalPrice?.toString() || product.originalPrice?.toString() || ''}
+                    onChangeText={(text: string) => updateOfferField(product.id, 'offerOriginalPrice', text)}
+                    placeholder="مثال: 250"
+                    keyboardType="decimal-pad"
+                  />
+                  <Button
+                    title="اختيار صورة خاصة بهذا العرض من السحابة"
+                    secondary
+                    onPress={() => openCloudPicker?.(`اختيار صورة عرض ${product.name}`, (url: string) => updateOfferField(product.id, 'offerImageUri', url))}
+                  />
+                  <Field
+                    label="رابط صورة العرض الخاص"
+                    value={product.offerImageUri || ''}
+                    onChangeText={(text: string) => updateOfferField(product.id, 'offerImageUri', text)}
+                    placeholder="https://.../offer.jpg"
                   />
                 </View>
               </View>
@@ -2795,6 +2891,121 @@ function ShowcaseAdminTab({
     { key: 'wings', label: 'أجنحة متبلة' },
     { key: 'drumsticks', label: 'دبابيس طازجة' },
   ];
+
+  const simpleCards: Array<{ presetKey:'preset1'|'preset2'; cardKey:'heroCard'|'upperCard'|'lowerCard'; label:string }> = [
+    {presetKey:'preset1',cardKey:'heroCard',label:'صورة ١'},
+    {presetKey:'preset1',cardKey:'upperCard',label:'صورة ٢'},
+    {presetKey:'preset1',cardKey:'lowerCard',label:'صورة ٣'},
+    {presetKey:'preset2',cardKey:'heroCard',label:'صورة ٤'},
+    {presetKey:'preset2',cardKey:'upperCard',label:'صورة ٥'},
+    {presetKey:'preset2',cardKey:'lowerCard',label:'صورة ٦'},
+  ];
+
+  const setSimpleCardImage = (presetKey:'preset1'|'preset2', cardKey:'heroCard'|'upperCard'|'lowerCard', url:string) => {
+    updateConfig((prev:any) => ({
+      ...prev,
+      [presetKey]: {
+        ...prev[presetKey],
+        [cardKey]: {
+          ...prev[presetKey][cardKey],
+          imageUri:url,
+        },
+      },
+    }));
+  };
+
+  const setSimpleCardText = (
+    presetKey:'preset1'|'preset2',
+    cardKey:'heroCard'|'upperCard'|'lowerCard',
+    field:'title'|'subtitle',
+    value:string
+  ) => {
+    updateConfig((prev:any) => ({
+      ...prev,
+      [presetKey]: {
+        ...prev[presetKey],
+        [cardKey]: {
+          ...prev[presetKey][cardKey],
+          [field]:value,
+        },
+      },
+    }));
+  };
+
+  return (
+    <>
+      <ScreenTitle title="إدارة سفرة الرشيدي 🍗" subtitle="ارفع صور الكاروسيل فقط؛ التطبيق يعرضها تلقائياً بصورة مبسطة." />
+
+      <View style={s.card}>
+        <Toggle
+          label="تدوير الصور تلقائياً"
+          value={currentConfig.autoRotate}
+          onChange={(val:boolean)=>updateConfig((prev)=>({...prev,autoRotate:val}))}
+        />
+        {currentConfig.autoRotate && (
+          <View style={[s.row,{justifyContent:'flex-end',gap:8,marginTop:6,flexWrap:'wrap'}]}>
+            {[3.5,5.5,8,12].map((sec)=>(
+              <Chip
+                key={sec}
+                label={`${sec} ثانية`}
+                selected={Math.abs(currentConfig.intervalSeconds-sec)<0.2}
+                onPress={()=>updateConfig((prev)=>({...prev,intervalSeconds:sec}))}
+              />
+            ))}
+          </View>
+        )}
+      </View>
+
+      {simpleCards.map((item,index)=> {
+        const cardData:any = currentConfig[item.presetKey]?.[item.cardKey];
+        const imageValue = cardData?.imageUri || cardData?.imageUrl || cardData?.image;
+        return (
+          <View key={`${item.presetKey}-${item.cardKey}`} style={s.card}>
+            <Txt style={{fontWeight:'900',fontSize:16,color:C.navy,textAlign:'right',marginBottom:8}}>{item.label}</Txt>
+            <View style={{height:150,borderRadius:16,overflow:'hidden',backgroundColor:C.surfaceAlt,borderWidth:1,borderColor:C.border,marginBottom:8}}>
+              <FastImage source={resolveImageSource(imageValue)} resizeMode="cover" style={{width:'100%',height:'100%'}} />
+            </View>
+            <View style={{flexDirection:'row-reverse',gap:8}}>
+              <View style={{flex:1}}>
+                <Button
+                  title="اختيار صورة من السحابة"
+                  onPress={()=>openCloudPicker(`اختيار ${item.label} للكاروسيل`,(url:string)=>setSimpleCardImage(item.presetKey,item.cardKey,url))}
+                  style={{backgroundColor:C.action}}
+                />
+              </View>
+            </View>
+            <Field
+              label="أو رابط مباشر للصورة"
+              value={cardData?.imageUri || ''}
+              onChangeText={(url:string)=>setSimpleCardImage(item.presetKey,item.cardKey,url)}
+              placeholder="https://..."
+            />
+            <Field
+              label="النص الرئيسي فوق الصورة"
+              value={cardData?.title || ''}
+              onChangeText={(text:string)=>setSimpleCardText(item.presetKey,item.cardKey,'title',text)}
+              placeholder="مثال: طازة من المزرعة"
+            />
+            <Field
+              label="النص الصغير أسفل النص الرئيسي"
+              value={cardData?.subtitle || ''}
+              onChangeText={(text:string)=>setSimpleCardText(item.presetKey,item.cardKey,'subtitle',text)}
+              placeholder="مثال: تجهيز فوري بأعلى جودة"
+            />
+          </View>
+        );
+      })}
+
+      <View style={[s.card,{flexDirection:'row-reverse',gap:10}]}>
+        <View style={{flex:1}}>
+          <Button title={saving?'جارٍ الحفظ…':'حفظ الكاروسيل في السحابة'} disabled={saving} onPress={handleSaveCloud} style={{backgroundColor:'#237A57'}} />
+        </View>
+        <View style={{flex:1}}>
+          <Button title="استعادة الأصلي" secondary onPress={handleResetDefaults} />
+        </View>
+      </View>
+    </>
+  );
 
   return (
     <>

@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 
 let Notifications: any = null;
 
@@ -13,7 +14,7 @@ if (Notifications && typeof Notifications.setNotificationHandler === 'function')
   try {
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
-        shouldShowAlert: true,
+        shouldShowAlert: false,
         shouldPlaySound: true,
         shouldSetBadge: true,
       }),
@@ -62,6 +63,20 @@ export async function setupNotificationChannels(): Promise<void> {
   } catch (err) {
     console.warn('Error creating notification channels:', err);
   }
+}
+
+export async function getExpoPushToken(): Promise<string | null> {
+  if (Platform.OS === 'web' || !Notifications || typeof Notifications.getExpoPushTokenAsync !== 'function') return null;
+
+  const permission = await Notifications.getPermissionsAsync();
+  if (!permission.granted && permission.status !== 'granted') return null;
+
+  await setupNotificationChannels();
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
+  if (!projectId) throw new Error('Expo project ID is missing from the app configuration.');
+
+  const result = await Notifications.getExpoPushTokenAsync({ projectId });
+  return typeof result.data === 'string' ? result.data : null;
 }
 
 // 3. Request Permission from User

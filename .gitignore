@@ -21,6 +21,7 @@ work/
 *.jks
 *.p8
 *.p12
+*firebase-adminsdk*.json
 
 # Android build cache
 android/.gradle/

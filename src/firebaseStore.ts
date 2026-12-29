@@ -2,11 +2,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore';
 import type { Unsubscribe } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { AppNotice, AppStory, BadgeOption, Banner, CartLine, Order, PrepGroup, Product, RashidiShowcaseConfig } from './models';
+import { httpsCallable } from 'firebase/functions';
+import { AppNotice, AppStory, BadgeOption, Banner, CartLine, CustomOffer, Order, PrepGroup, Product, RashidiShowcaseConfig } from './models';
 import { StoreStatus } from './store';
 import { auth, firestore, isFirebaseConfigured, storage } from './firebase';
 import { uploadImageToCloud } from './cloudMedia';
 import { isNoticeCleared, isNoticeRead } from './notificationsStorage';
+import {
+  notifyAdminNewOrderPush,
+  notifyAdminOrderFeedbackIssuePush,
+  notifyCustomerOrderStatusPush,
+  sendPromotionPushDirect,
+} from './pushNotifications';
 
 const categoryLabels: Record<string, string> = {
   ALL: 'الكل', CHICKEN: 'فراخ', DUCK: 'بط', TURKEY: 'رومي',
@@ -109,6 +116,10 @@ export function mapFirestoreProduct(id: string, data: Record<string, unknown>, p
     priceOnCall: isPriceOnCall,
     featured: Boolean(data.isFeaturedInGrid ?? data.featured ?? previous?.featured),
     offer: Boolean(data.isOffer ?? data.offer ?? previous?.offer),
+    offerDescription: typeof data.offerDescription === 'string' ? data.offerDescription : previous?.offerDescription,
+    offerPrice: numberOr(data.offerPrice, previous?.offerPrice ?? 0) || undefined,
+    offerOriginalPrice: numberOr(data.offerOriginalPrice, previous?.offerOriginalPrice ?? 0) || undefined,
+    offerImageUri: typeof data.offerImageUri === 'string' ? data.offerImageUri : previous?.offerImageUri,
   };
 }
 
@@ -129,6 +140,7 @@ export function subscribeAppSettings(onChange: (settings: {
   banners?: Banner[];
   stories?: AppStory[];
   showcase?: RashidiShowcaseConfig;
+  customOffers?: CustomOffer[];
   categoryImages?: Record<string, string>;
   branchImages?: Record<string, string>;
   badges?: BadgeOption[];
@@ -187,6 +199,27 @@ export function subscribeAppSettings(onChange: (settings: {
         }];
       });
       onChange({ stories });
+    }, onError),
+    onSnapshot(doc(firestore, 'app_settings', 'custom_offers'), (snapshot) => {
+      const raw = snapshot.data()?.offers;
+      if (!Array.isArray(raw)) return;
+      const customOffers: CustomOffer[] = raw.flatMap((item): CustomOffer[] => {
+        if (!item || typeof item !== 'object') return [];
+        const value = item as Record<string, any>;
+        if (typeof value.id !== 'string' || typeof value.title !== 'string') return [];
+        return [{
+          id: value.id,
+          title: value.title,
+          description: typeof value.description === 'string' ? value.description : '',
+          imageUri: typeof value.imageUri === 'string' ? value.imageUri : '',
+          price: numberOr(value.price, 0) || undefined,
+          originalPrice: numberOr(value.originalPrice, 0) || undefined,
+          productIds: Array.isArray(value.productIds) ? value.productIds.filter((id: unknown): id is string => typeof id === 'string') : [],
+          active: typeof value.active === 'boolean' ? value.active : true,
+          createdAt: typeof value.createdAt === 'number' ? value.createdAt : Date.now(),
+        }];
+      });
+      onChange({ customOffers } as any);
     }, onError),
     onSnapshot(doc(firestore, 'app_settings', 'loyalty_config'), (snapshot) => {
       if (!snapshot.exists()) return;
@@ -352,6 +385,9 @@ export async function saveOrderToFirestore(order: Order, branchName: string, pro
   } else {
     await setDoc(orderRef, orderData);
   }
+  notifyAdminNewOrderPush(order.id, order.customer, order.total).catch((err) => {
+    console.warn('Admin new order push warning:', err);
+  });
 }
 
 const firestoreCategories: Record<string, string> = {
@@ -364,6 +400,7 @@ const prepCodes: Record<string, string> = { 'سليم':'WHOLE', 'تقطيع':'CU
 export async function saveProductToFirestore(product: Product): Promise<void> {
   if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
   const imageUri=await uploadDataImageIfNeeded(product.imageUri,`products/${product.id}/image.jpg`);
+  const offerImageUri=await uploadDataImageIfNeeded(product.offerImageUri,`offers/${product.id}/image.jpg`);
   const groups = product.prepGroups || [];
   const prepOptions = groups.map((group) => ({
     type: prepCodes[group.label] || group.type,
@@ -393,6 +430,10 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
     badgeColor: product.badgeColor || '',
     isFeaturedInGrid: Boolean(product.featured),
     isOffer: Boolean(product.offer),
+    offerPrice: product.offerPrice ?? null,
+    offerOriginalPrice: product.offerOriginalPrice ?? null,
+    offerImageUri,
+    offerDescription: product.offerDescription || '',
     isPriceOnCall: Boolean(product.priceOnCall),
     allowHalfUnit: product.allowHalfUnit !== false,
     allowSellingByKilo: product.allowSellingByKilo !== false,
@@ -445,6 +486,18 @@ export async function saveStoriesToFirestore(stories: AppStory[]): Promise<void>
   })));
   await setDoc(doc(firestore, 'app_settings', 'app_stories'), {
     stories: cloudStories,
+    updatedAt: Date.now(),
+  }, { merge: true });
+}
+
+export async function saveCustomOffersToFirestore(offers: import('./models').CustomOffer[]): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
+  const cloudOffers = await Promise.all(offers.map(async (offer) => ({
+    ...offer,
+    imageUri: offer.imageUri ? await uploadDataImageIfNeeded(offer.imageUri, `custom-offers/${offer.id}/image.jpg`) : '',
+  })));
+  await setDoc(doc(firestore, 'app_settings', 'custom_offers'), {
+    offers: cloudOffers,
     updatedAt: Date.now(),
   }, { merge: true });
 }
@@ -517,7 +570,7 @@ export async function updateFirestoreOrderStatus(orderId: string, status: string
     }
   }
 
-  let ownerUid = '';
+  let ownerUid = String(orderSnapshot.data()?.ownerUid || '');
   const shouldAwardPoints = /تم التسليم|مكتمل/.test(status);
 
   if (shouldAwardPoints) {
@@ -570,6 +623,10 @@ export async function updateFirestoreOrderStatus(orderId: string, status: string
   } catch (notifErr) {
     console.warn('Optional notification write error:', notifErr);
   }
+
+  notifyCustomerOrderStatusPush(ownerUid, orderId, status, targetEmail).catch((err) => {
+    console.warn('Customer status push warning:', err);
+  });
 }
 
 export function subscribeOrders(ownerUid: string, isAdmin: boolean, onOrders: (orders: Order[]) => void, onError: (error: Error) => void): Unsubscribe | undefined {
@@ -621,6 +678,11 @@ export function subscribeOrders(ownerUid: string, isAdmin: boolean, onOrders: (o
         customerDocumentId: String(data.customerDocumentId || ''),
         status: String(data.status || '').trim() === 'قيد الانتظار' || !data.status ? 'قيد المراجعة والتجهيز' : String(data.status),
         createdAt: numberOr(data.createdAt, Date.parse(String(data.timestamp || '')) || Date.now()),
+        updatedAt: numberOr(data.updatedAt, 0),
+        feedbackSubmitted: Boolean(data.feedbackSubmittedAt || data.feedbackSubmitted),
+        feedbackRating: numberOr(data.feedbackRating, 0) || undefined,
+        feedbackIssueType: typeof data.feedbackIssueType === 'string' ? data.feedbackIssueType : '',
+        feedbackComment: typeof data.feedbackComment === 'string' ? data.feedbackComment : '',
         customer: String(data.customerName || data.customer || ''), phone: String(data.customerPhone || data.phone || ''), email: String(data.customerEmail || data.email || ''), items,
         address: [data.area, data.street, data.buildingInfo].filter((part) => typeof part === 'string' && part).join('، ') + (data.formattedAddress ? ` · ${data.formattedAddress}` : '') || String(data.branchName || ''), payment: String(data.paymentMethod || '') === 'INSTAPAY' ? 'InstaPay' : String(data.paymentMethod || ''),
         schedule: String(data.deliveryTimeSlot || ''), note: String(data.generalNotes || ''),
@@ -662,6 +724,34 @@ export async function broadcastPromotionToFirestore(id: string, title: string, m
     setDoc(doc(firestore, 'promotional_broadcasts', id), data),
     setDoc(doc(firestore, 'notifications', id), data),
   ]);
+  await sendPromotionPushDirect(title, message, data.couponCode);
+}
+
+export async function submitOrderFeedback(
+  orderId: string,
+  rating: number,
+  comment: string,
+  issueType: string,
+): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('خدمة التقييم غير متاحة حالياً');
+  const cleanOrderId = String(orderId || '').trim();
+  if (!cleanOrderId) throw new Error('معرف الطلب غير صالح');
+  await setDoc(
+    doc(firestore, 'orders', cleanOrderId),
+    {
+      feedbackSubmitted: true,
+      feedbackRating: Math.max(1, Math.min(5, Math.round(Number(rating) || 5))),
+      feedbackComment: String(comment || '').trim(),
+      feedbackIssueType: String(issueType || 'none').trim(),
+      feedbackSubmittedAt: Date.now(),
+    },
+    { merge: true },
+  );
+  if (issueType && issueType !== 'none') {
+    notifyAdminOrderFeedbackIssuePush(cleanOrderId, rating, issueType).catch((err) => {
+      console.warn('Feedback issue push warning:', err);
+    });
+  }
 }
 
 function normalizeNotificationPhone(value: string): string {

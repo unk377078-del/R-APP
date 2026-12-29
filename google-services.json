@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "725578026883",
+    "project_id": "al-rashidi-poultry",
+    "storage_bucket": "al-rashidi-poultry.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:725578026883:android:f414c18184a0e57e7d70b6",
+        "android_client_info": {
+          "package_name": "com.aistudio.alrashidipoultry.mxbq"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBp5wurJwL119KuxIXBRW6o3S9Cdhm8Rl8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:725578026883:android:c62a6cf8252c57507d70b6",
+        "android_client_info": {
+          "package_name": "com.alrashidi.market"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBp5wurJwL119KuxIXBRW6o3S9Cdhm8Rl8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

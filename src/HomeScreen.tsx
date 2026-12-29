@@ -13,7 +13,6 @@ import { cloudImages, allCloudImageUrls } from './cloudAssets';
 import { detectAddress } from './LocationManager';
 import { AppFooter } from './LegalScreens';
 import { defaultProductsCatalog } from './productCatalog';
-import { StoriesBar } from './StoriesBar';
 import { isNoticeRead } from './notificationsStorage';
 import { MarqueeOffers } from './MarqueeOffers';
 
@@ -30,8 +29,12 @@ const categories=[
 ];
 const SectionTitle=({title,onMore}:{title:string;onMore?:()=>void})=><View style={[s.row,{paddingHorizontal:16,marginBottom:10}]}><Txt style={{fontFamily:fontRuqaaBold,fontSize:23,fontWeight:'700',textAlign:'right',color:C.navy}}>{title}</Txt><Pressable accessibilityRole="button" accessibilityLabel={`عرض كل منتجات ${title}`} onPress={onMore} style={{minHeight:44,flexDirection:'row-reverse',alignItems:'center',gap:6,paddingHorizontal:14,paddingVertical:8,borderRadius:16,backgroundColor:C.action,elevation:3}}><Txt style={{color:C.actionText,fontSize:14,fontWeight:'900'}}>عرض الكل</Txt><Ionicons name="chevron-back" size={16} color={C.actionText}/></Pressable></View>;
 
-export function HomeScreen({state,setState,notify,onTab,onCategory,onProduct,onAdd,branch,setBranch,delivery,setDelivery,onNotice,onBranches,deliveryLocation=emptyDeliveryLocation,onDeliveryLocationChange,activeScheme='light',onThemeToggle,onTerms,onPrivacy,onCart,cartCount=0}:any){
+export function HomeScreen({state,setState,notify,onTab,onCategory,onStartOrder,onProduct,onAdd,branch,setBranch,delivery,setDelivery,onNotice,onBranches,deliveryLocation=emptyDeliveryLocation,onDeliveryLocationChange,activeScheme='light',onThemeToggle,onTerms,onPrivacy,onCart,cartCount=0}:any){
  const [locationPicker,setLocationPicker]=useState(false);const [locationDraft,setLocationDraft]=useState<DeliveryLocation>(deliveryLocation);const [locationBusy,setLocationBusy]=useState(false);
+ const orderCtaEntrance=useRef(new Animated.Value(0)).current;
+ const orderCtaScale=useRef(new Animated.Value(1)).current;
+ useEffect(()=>{Animated.spring(orderCtaEntrance,{toValue:1,useNativeDriver:true,speed:18,bounciness:4}).start();return()=>orderCtaEntrance.stopAnimation()},[orderCtaEntrance]);
+ const animateOrderCta=(toValue:number)=>Animated.spring(orderCtaScale,{toValue,useNativeDriver:true,speed:30,bounciness:3}).start();
  const validBanners = (state.banners || []).filter((b: any) => b.active !== false && b.isActive !== false).map((b: any, idx: number) => {
    const hasCustomUri = typeof b.imageUri === 'string' && 
      b.imageUri.trim().length > 10 && 
@@ -65,19 +68,32 @@ export function HomeScreen({state,setState,notify,onTab,onCategory,onProduct,onA
  const featured=useMemo(()=>activeProducts.filter((p:Product)=>p.featured||p.badge||p.category==='فراخ'||p.category==='أجزاء دواجن').slice(0,6),[activeProducts]);
  const offers=useMemo(()=>activeProducts.filter((p:Product)=>p.offer||p.badge?.includes('عرض')).slice(0,6),[activeProducts]);
  const grid=useMemo(()=>{const marked=activeProducts.filter((p:Product)=>p.featured);return (marked.length?marked:activeProducts.filter((p:Product)=>p.offer||p.badge)).slice(0,4)},[activeProducts]);
- const handleStoryAction=(story:any)=>{
-  if(story.actionType==='category'){
-   onCategory(story.actionValue||'فراخ');
-  }else if(story.actionType==='branch'){
-   onBranches?.();
-  }else{
-   onTab('menu');
-  }
- };
  const setMode=(x:string)=>setDelivery(x.includes('استلام')?'استلام من الفرع':'توصيل للمنزل');
  const goCategory=(category:string)=>onCategory(category);
  const openLocationPicker=()=>{setLocationDraft(deliveryLocation||emptyDeliveryLocation);setLocationPicker(true)};
- const useCurrentLocation=async()=>{setLocationBusy(true);try{const detected=await detectAddress();setLocationDraft((prev:any)=>({...prev,zone:detected.zone,coords:detected.coords}));Alert.alert('تم تحديد منطقتك 📍',`المنطقة: ${detected.zone}\nيرجى كتابة اسم الشارع ورقم العقار.`)}catch(e:any){Alert.alert('تعذر تحديد المنطقة',e?.message||'اكتب منطقتك والعنوان يدوياً أو حاول مرة أخرى.')}finally{setLocationBusy(false)}};
+ const useCurrentLocation=async()=>{
+   if(locationBusy)return;
+   setLocationBusy(true);
+   let timeoutId:any;
+   try{
+     const timeoutPromise=new Promise<never>((_,reject)=>{
+       timeoutId=setTimeout(()=>reject(new Error('استغرق تحديد الموقع وقتاً أطول من المتوقع، يرجى المحاولة مرة أخرى أو إدخال المنطقة يدوياً.')),18000);
+     });
+     const detected=await Promise.race([detectAddress(),timeoutPromise]);
+     setLocationDraft((prev:any)=>({
+       ...prev,
+       zone:detected.zone,
+       coords:detected.coords,
+       fullAddress:[detected.zone,prev.street,prev.building].filter(Boolean).join('، ')
+     }));
+     Alert.alert('تم تحديد المنطقة 📍',`المنطقة: ${detected.zone}\nأكمل الشارع ورقم العمارة يدويًا.`);
+   }catch(e:any){
+     Alert.alert('تعذر تحديد المنطقة',e?.message||'اكتب منطقتك والعنوان يدوياً أو حاول مرة أخرى.');
+   }finally{
+     if(timeoutId)clearTimeout(timeoutId);
+     setLocationBusy(false);
+   }
+ };
  const saveDeliveryLocation=()=>{const fullAddress=locationDraft.fullAddress||[locationDraft.zone,locationDraft.street,locationDraft.building].filter(Boolean).join('، ');if(!locationDraft.zone&&!locationDraft.street&&!locationDraft.building&&!locationDraft.coords){Alert.alert('الموقع مطلوب','حدد موقعك بالـ GPS أو اكتب المنطقة والشارع.');return}onDeliveryLocationChange?.({...locationDraft,fullAddress});setLocationPicker(false)};
  const locationLabel=[deliveryLocation.zone,deliveryLocation.street,deliveryLocation.building].filter(Boolean).join('، ')||deliveryLocation.fullAddress||'حدد موقع التوصيل';
  const unreadNoticesCount = useMemo(() => (state.notices || []).filter((n: any) => !n.read && !isNoticeRead(n.id)).length, [state.notices]);
@@ -98,8 +114,7 @@ export function HomeScreen({state,setState,notify,onTab,onCategory,onProduct,onA
      </View>
    </View>
     <View style={{backgroundColor:activeScheme==='dark'?'rgba(36, 52, 73, 0.85)':'rgba(255, 255, 255, 0.90)',borderWidth:1,borderColor:activeScheme==='dark'?'#3B4B60':'#F1F4F8',borderTopColor:activeScheme==='dark'?'rgba(255,255,255,0.20)':'rgba(255,255,255,0.95)',borderRadius:20,paddingHorizontal:12,paddingVertical:9,elevation:2,...(Platform.OS==='web'?{backdropFilter:'blur(16px)',WebkitBackdropFilter:'blur(16px)'}:{})}}>
-     <Pressable accessibilityRole="button" accessibilityLabel="تحديد موقع التوصيل" onPress={openLocationPicker} style={[s.row,{justifyContent:'space-between',minHeight:32,marginBottom:8}]}><View style={{flexDirection:'row-reverse',alignItems:'center',gap:8,flex:1}}><View style={{width:29,height:29,borderRadius:15,backgroundColor:'rgba(225,29,72,0.14)',alignItems:'center',justifyContent:'center'}}><Ionicons name="location" size={19} color="#E11D48"/></View><View style={{alignItems:'flex-end',flex:1}}><Txt style={{color:C.navy,fontSize:10,fontWeight:'800',textAlign:'right'}}>التوصيل إلى</Txt><View style={{flexDirection:'row-reverse',alignItems:'center',gap:3}}><Txt numberOfLines={1} style={{fontSize:12,fontWeight:'800',maxWidth:'92%',color:C.ink,textAlign:'right'}}>{locationLabel}</Txt><Ionicons name="chevron-down" size={14} color={C.muted}/></View></View></View><Txt style={{color:C.muted,fontSize:10}}>حدد موقعك</Txt></Pressable>
-     <Pressable accessibilityRole="button" accessibilityLabel="البحث عن المنتجات" onPress={()=>onTab('menu')} style={{height:42,borderRadius:14,backgroundColor:activeScheme==='dark'?'rgba(23, 34, 48, 0.80)':'rgba(245, 247, 250, 0.85)',alignItems:'center',flexDirection:'row-reverse',gap:9,paddingHorizontal:12,borderWidth:1,borderColor:activeScheme==='dark'?'#34445A':'#E7EBF0',borderTopColor:activeScheme==='dark'?'rgba(255,255,255,0.15)':'rgba(255,255,255,0.95)'}}><Ionicons name="search" size={19} color={C.action}/><Txt style={{fontSize:12,color:C.muted,textAlign:'right',flex:1}}>بتدور على إيه؟ ابحث عن منتجك</Txt></Pressable>
+     <Pressable accessibilityRole="button" accessibilityLabel="تحديد موقع التوصيل" onPress={openLocationPicker} style={[s.row,{justifyContent:'space-between',minHeight:32}]}><View style={{flexDirection:'row-reverse',alignItems:'center',gap:8,flex:1}}><View style={{width:29,height:29,borderRadius:15,backgroundColor:'rgba(225,29,72,0.14)',alignItems:'center',justifyContent:'center'}}><Ionicons name="location" size={19} color="#E11D48"/></View><View style={{alignItems:'flex-end',flex:1}}><Txt style={{color:C.navy,fontSize:10,fontWeight:'800',textAlign:'right'}}>التوصيل إلى</Txt><View style={{flexDirection:'row-reverse',alignItems:'center',gap:3}}><Txt numberOfLines={1} style={{fontSize:12,fontWeight:'800',maxWidth:'92%',color:C.ink,textAlign:'right'}}>{locationLabel}</Txt><Ionicons name="chevron-down" size={14} color={C.muted}/></View></View></View><Txt style={{color:C.muted,fontSize:10}}>حدد موقعك</Txt></Pressable>
    </View>
     <View pointerEvents="none" style={{position:'absolute',left:0,right:0,bottom:-18,height:36}}><Svg width="100%" height="100%" viewBox="0 0 440 36" preserveAspectRatio="none"><Path d="M0 6 C24 6 24 15 48 15 C72 15 72 3 96 3 C120 3 120 12 144 12 C168 12 168 1 192 1 C216 1 216 10 240 10 C264 10 264 5 288 5 C312 5 312 14 336 14 C360 14 360 2 384 2 C408 2 408 10 432 10 L440 10 L440 36 L0 36 Z" fill={C.background}/><Path d="M0 6 C24 6 24 15 48 15 C72 15 72 3 96 3 C120 3 120 12 144 12 C168 12 168 1 192 1 C216 1 216 10 240 10 C264 10 264 5 288 5 C312 5 312 14 336 14 C360 14 360 2 384 2 C408 2 408 10 432 10 L440 10" fill="none" stroke={activeScheme==='dark'?'rgba(244,201,92,0.82)':'#E8BE52'} strokeWidth={1.5}/></Svg></View>
    </View>
@@ -109,8 +124,39 @@ export function HomeScreen({state,setState,notify,onTab,onCategory,onProduct,onA
    {/* Native two-way red delivery/pickup capsule */}
    <View style={{marginHorizontal:16,marginTop:3,backgroundColor:C.surface,borderWidth:1,borderColor:C.border,borderTopColor:activeScheme==='dark'?'rgba(255,255,255,0.22)':'rgba(255,255,255,0.95)',borderBottomColor:activeScheme==='dark'?'rgba(255,255,255,0.05)':'rgba(226,232,240,0.7)',borderRadius:30,padding:4,elevation:2,flexDirection:'row-reverse',gap:6,...(Platform.OS==='web'?{backdropFilter:'blur(20px) saturate(180%)',WebkitBackdropFilter:'blur(20px) saturate(180%)'}:{})}}>{[{label:'توصيل للمنزل',icon:'bicycle'},{label:'استلام من الفرع',icon:'storefront'}].map(({label,icon})=>{const selected=(label.includes('استلام')&&delivery.includes('استلام'))||(!label.includes('استلام')&&delivery.includes('توصيل'));return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected}} key={label} onPress={()=>setMode(label)} style={{flex:1,height:46,borderRadius:24,backgroundColor:selected?C.action:'transparent',alignItems:'center',justifyContent:'center',flexDirection:'row-reverse',gap:7,shadowColor:selected?C.action:'transparent',shadowOffset:{width:0,height:3},shadowOpacity:selected?0.35:0,shadowRadius:6,elevation:selected?2:0}}><Ionicons name={icon as any} size={18} color={selected?C.actionText:C.muted}/><Txt style={{fontSize:12,fontWeight:selected?'900':'600',color:selected?C.actionText:C.muted}}>{label}</Txt></Pressable>})}</View>
 
-   <StoriesBar stories={state.stories||[]} activeScheme={activeScheme} onAction={handleStoryAction}/>
-
+   <Pressable
+    accessibilityRole="button"
+    accessibilityLabel="اطلب الآن وتصفح جميع المنتجات"
+    onPress={onStartOrder||(()=>onTab('menu'))}
+    onPressIn={()=>animateOrderCta(0.975)}
+    onPressOut={()=>animateOrderCta(1)}
+    style={{marginHorizontal:16,marginTop:10}}
+   >
+    <Animated.View style={{opacity:orderCtaEntrance,transform:[{translateY:orderCtaEntrance.interpolate({inputRange:[0,1],outputRange:[12,0]})},{scale:orderCtaScale}]}}>
+     <View style={{minHeight:76,borderRadius:22,overflow:'hidden',borderWidth:1,borderColor:'rgba(255,255,255,0.3)',backgroundColor:'#991B1B',flexDirection:'row-reverse',alignItems:'center',paddingHorizontal:14,gap:12,elevation:6,shadowColor:'#7F1D1D',shadowOffset:{width:0,height:5},shadowOpacity:0.24,shadowRadius:10}}>
+      <Svg pointerEvents="none" style={StyleSheet.absoluteFill} viewBox="0 0 360 80" preserveAspectRatio="none">
+       <Defs><LinearGradient id="rashidiOrderCtaGradient" x1="0%" y1="0%" x2="100%" y2="100%"><Stop offset="0%" stopColor="#7F1D1D"/><Stop offset="55%" stopColor="#991B1B"/><Stop offset="100%" stopColor="#B91C1C"/></LinearGradient></Defs>
+       <Rect width="360" height="80" fill="url(#rashidiOrderCtaGradient)"/>
+      </Svg>
+      <View pointerEvents="none" style={{position:'absolute',left:-42,top:-75,width:180,height:180,borderRadius:90,borderWidth:1,borderColor:'rgba(255,255,255,0.12)'}}/>
+      <View style={{width:48,height:48,borderRadius:17,backgroundColor:'rgba(255,255,255,0.15)',borderWidth:1,borderColor:'rgba(255,255,255,0.22)',alignItems:'center',justifyContent:'center'}}>
+       <Ionicons name="bag-handle-outline" size={24} color="#FFFFFF"/>
+      </View>
+      <View style={{flex:1,alignItems:'flex-start'}}>
+       <View style={{flexDirection:'row-reverse',alignItems:'center',gap:6}}>
+        <Txt style={{fontSize:17,fontWeight:'900',color:'#FFFFFF'}}>اطلب الآن</Txt>
+        <View style={{backgroundColor:'rgba(255,255,255,0.16)',paddingHorizontal:7,paddingVertical:3,borderRadius:10}}>
+         <Txt style={{fontSize:9,fontWeight:'800',color:'#FFFFFF'}}>ابدأ بسهولة</Txt>
+        </View>
+       </View>
+       <Txt style={{fontSize:11,fontWeight:'600',color:'rgba(255,255,255,0.84)',marginTop:3}}>اختار منتجاتك وابدأ طلبك</Txt>
+      </View>
+      <View style={{width:34,height:34,borderRadius:12,backgroundColor:'rgba(255,255,255,0.13)',alignItems:'center',justifyContent:'center'}}>
+       <Ionicons name="chevron-back" size={18} color="#FFFFFF"/>
+      </View>
+     </View>
+    </Animated.View>
+   </Pressable>
    <RashidiCollageShowcase showcase={state.showcase} onOpen={()=>onTab('menu')} onCategory={onCategory} activeScheme={activeScheme}/>
 
    {/* Native squircle category strip */}
@@ -128,7 +174,7 @@ export function HomeScreen({state,setState,notify,onTab,onCategory,onProduct,onA
 
    {/* Horizontal popular product cards like ModernGridProductCard */}
    <View style={{marginTop:14}}><SectionTitle title="الأكثر طلباً" onMore={()=>onTab('menu')}/></View>
-   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:14,flexDirection:'row-reverse'}}>{featured.map((p:Product)=><ProductCard key={p.id} product={p} compact inCartQty={getInCartQty(p.id)} onPress={()=>onProduct(p)} onAdd={()=>onProduct(p)}/>)}</ScrollView>
+   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:10,flexDirection:'row-reverse'}}>{featured.map((p:Product)=><ProductCard key={p.id} product={p} compact inCartQty={getInCartQty(p.id)} onPress={()=>onProduct(p)} onAdd={()=>onProduct(p)}/>)}</ScrollView>
 
    {/* Native white rewards card with red emblem */}
    <Pressable onPress={()=>onTab('rewards')} style={[s.card,{marginHorizontal:16,marginTop:18,padding:14,flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between'}]}><View style={{flexDirection:'row-reverse',alignItems:'center',flex:1,gap:10}}><View style={{width:44,height:44,borderRadius:22,backgroundColor:C.action,alignItems:'center',justifyContent:'center'}}><Ionicons name="star" size={21} color={C.actionText}/></View><View style={{flex:1,alignItems:'flex-end'}}><Txt style={{fontFamily:fontRuqaaBold,fontSize:21,color:C.navy,fontWeight:'700',textAlign:'right'}}>مكافآت طيور الرشيدي</Txt><Txt style={{fontSize:10,color:C.muted,textAlign:'right'}}>اجمع نقاط مع كل طلب واستبدلها بخصومات حصرية!</Txt></View></View><View style={{borderRadius:20,backgroundColor:state.registered?C.action:C.gold,paddingHorizontal:12,paddingVertical:8}}><Txt style={{fontSize:10,fontWeight:'900',color:state.registered?C.actionText:C.ink}}>{state.registered?`نقاطك: ${state.points}`:'سجّل لتفعيل النقط'}</Txt></View></Pressable>
@@ -188,38 +234,189 @@ export function RashidiCollageShowcase({
   const [width, setWidth] = useState(screenWidth);
   const [activeTab, setActiveTab] = useState<'fresh' | 'baladi'>('fresh');
   const activeTabRef = useRef<'fresh' | 'baladi'>('fresh');
-  activeTabRef.current = activeTab;
+  const isSwitchingRef = useRef(false);
   const fadeAnim = useRef(new Animated.Value(1)).current;
+  const slideAnim = useRef(new Animated.Value(0)).current;
 
   // Responsive bento container sizing (fills 100% width cleanly)
   const bentoHeight = Math.max(250, Math.min(Math.round(width * 0.70), 310));
 
-  // Silky smooth crossfade transition
+  // Smooth carousel transition: slight horizontal movement + crossfade.
   const switchTab = useCallback((nextTab: 'fresh' | 'baladi') => {
-    if (nextTab === activeTabRef.current) return;
-    Animated.timing(fadeAnim, {
-      toValue: 0.15,
-      duration: 220,
-      useNativeDriver: true,
-    }).start(() => {
-      setActiveTab(nextTab);
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 320,
-        useNativeDriver: true,
-      }).start();
-    });
-  }, [fadeAnim]);
+    if (isSwitchingRef.current || nextTab === activeTabRef.current) return;
+    isSwitchingRef.current = true;
+    const direction = nextTab === 'baladi' ? -1 : 1;
 
-  // Smooth automatic rotation if enabled
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 0.15,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: direction * 18,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      activeTabRef.current = nextTab;
+      setActiveTab(nextTab);
+      slideAnim.setValue(direction * -18);
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 320,
+          useNativeDriver: true,
+        }),
+        Animated.timing(slideAnim, {
+          toValue: 0,
+          duration: 320,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        isSwitchingRef.current = false;
+      });
+    });
+  }, [fadeAnim, slideAnim]);
+
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const carouselRef = useRef<ScrollView>(null);
+  const [carouselWidth, setCarouselWidth] = useState(Math.max(280, screenWidth));
+
+  // Simple, image-only showcase carousel.
+  const carouselSlides = [
+    preset1.heroCard,
+    preset1.upperCard,
+    preset1.lowerCard,
+    preset2.heroCard,
+    preset2.upperCard,
+    preset2.lowerCard,
+  ].filter((card, index, all) => card && all.findIndex((item) => item.id === card.id) === index);
+
   useEffect(() => {
-    if (!autoRotate) return;
+    if (!autoRotate || carouselSlides.length < 2) return;
     const timer = setInterval(() => {
-      const next = activeTabRef.current === 'fresh' ? 'baladi' : 'fresh';
-      switchTab(next);
+      setCarouselIndex((current) => (current + 1) % carouselSlides.length);
     }, Math.max(3000, Math.round(intervalSeconds * 1000)));
     return () => clearInterval(timer);
-  }, [switchTab, autoRotate, intervalSeconds]);
+  }, [autoRotate, intervalSeconds, carouselSlides.length]);
+
+  useEffect(() => {
+    if (carouselSlides.length < 2 || carouselWidth <= 0) return;
+    carouselRef.current?.scrollTo({
+      x: carouselIndex * carouselWidth,
+      animated: true,
+    });
+  }, [carouselIndex, carouselWidth, carouselSlides.length]);
+
+  if (carouselSlides.length > 0) {
+    const safeIndex = carouselIndex % carouselSlides.length;
+
+    return (
+      <View
+        onLayout={(event) => {
+          const layoutWidth = event.nativeEvent.layout.width;
+          const contentWidth = layoutWidth > 32 ? layoutWidth - 32 : layoutWidth;
+          if (contentWidth > 0 && Math.abs(contentWidth - carouselWidth) > 2) setCarouselWidth(contentWidth);
+        }}
+        style={{width:'100%',paddingHorizontal:16,marginTop:12,marginBottom:8,direction:'ltr'}}>
+        <ScrollView
+          ref={carouselRef}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          decelerationRate="fast"
+          snapToInterval={carouselWidth}
+          snapToAlignment="start"
+          style={{width:carouselWidth,direction:'ltr',alignSelf:'center'}}
+          contentContainerStyle={{direction:'ltr'}}
+          onMomentumScrollEnd={(event) => {
+            const nextIndex = Math.round(event.nativeEvent.contentOffset.x / carouselWidth);
+            setCarouselIndex(Math.max(0, Math.min(carouselSlides.length - 1, nextIndex)));
+          }}>
+          {carouselSlides.map((slide,index) => (
+            <Pressable
+              key={slide.id || index}
+              accessibilityRole="button"
+              accessibilityLabel={slide.title || 'صورة سفرة الرشيدي'}
+              onPress={() => {
+                if (onCategory) onCategory(slide.category || 'فراخ');
+                else onOpen();
+              }}
+              style={{
+                width:carouselWidth,
+                borderRadius:18,
+                overflow:'hidden',
+                backgroundColor:'#0B172C',
+                aspectRatio:16/9,
+              }}>
+              <FastImage source={getShowcaseImage(slide)} contentFit="cover" resizeMode="cover" style={{width:'100%',height:'100%',backgroundColor:'#0B172C'}} />
+              <View pointerEvents="none" style={{position:'absolute',left:0,right:0,bottom:0,height:'58%'}}>
+                <Svg height="100%" width="100%">
+                  <Defs>
+                    <LinearGradient id={`showcaseBottomScrim${index}`} x1="0%" y1="100%" x2="0%" y2="0%">
+                      <Stop offset="0%" stopColor="#000000" stopOpacity="0.96" />
+                      <Stop offset="55%" stopColor="#000000" stopOpacity="0.62" />
+                      <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect x="0" y="0" width="100%" height="100%" fill={`url(#showcaseBottomScrim${index})`} />
+                </Svg>
+              </View>
+              {(slide.title || slide.subtitle) && (
+                <View pointerEvents="none" style={{position:'absolute',left:14,right:14,bottom:12,alignItems:'flex-end'}}>
+                  {!!slide.title && (
+                    <Txt numberOfLines={1} ellipsizeMode="tail" style={{fontFamily:fontRuqaaBold,fontSize:20,color:'#FFFFFF',fontWeight:'700',textAlign:'right',lineHeight:25}}>
+                      {slide.title}
+                    </Txt>
+                  )}
+                  {!!slide.subtitle && (
+                    <Txt numberOfLines={1} ellipsizeMode="tail" style={{fontSize:10.5,color:'#FFFFFF',fontWeight:'800',textAlign:'right',marginTop:2,opacity:0.92}}>
+                      {slide.subtitle}
+                    </Txt>
+                  )}
+                </View>
+              )}
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {carouselSlides.length > 1 && (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="الصورة السابقة"
+              onPress={() => setCarouselIndex((safeIndex - 1 + carouselSlides.length) % carouselSlides.length)}
+              style={{position:'absolute',left:5,top:'50%',marginTop:-16,width:32,height:32,borderRadius:16,backgroundColor:'rgba(255,255,255,0.92)',borderWidth:1,borderColor:'rgba(15,23,42,0.12)',alignItems:'center',justifyContent:'center',zIndex:5,elevation:4}}
+            >
+              <Ionicons name="chevron-back" size={17} color="#0F172A"/>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="الصورة التالية"
+              onPress={() => setCarouselIndex((safeIndex + 1) % carouselSlides.length)}
+              style={{position:'absolute',right:5,top:'50%',marginTop:-16,width:32,height:32,borderRadius:16,backgroundColor:'rgba(255,255,255,0.92)',borderWidth:1,borderColor:'rgba(15,23,42,0.12)',alignItems:'center',justifyContent:'center',zIndex:5,elevation:4}}
+            >
+              <Ionicons name="chevron-forward" size={17} color="#0F172A"/>
+            </Pressable>
+            <View accessibilityRole="tablist" style={{flexDirection:'row',justifyContent:'center',alignItems:'center',gap:6,marginTop:8}}>
+              {carouselSlides.map((item, index) => (
+                <Pressable
+                  key={item.id || index}
+                  accessibilityRole="tab"
+                  accessibilityLabel={`عرض صورة ${index + 1}`}
+                  accessibilityState={{selected:safeIndex === index}}
+                  onPress={() => setCarouselIndex(index)}
+                  hitSlop={8}
+                  style={{width:safeIndex === index ? 18 : 7,height:7,borderRadius:4,backgroundColor:safeIndex === index ? C.action : C.line}}
+                />
+              ))}
+            </View>
+          </>
+        )}
+      </View>
+    );
+  }
 
   const handleCardPress = (cat: string) => {
     if (onCategory) {
@@ -357,6 +554,7 @@ export function RashidiCollageShowcase({
           flexDirection: 'row-reverse',
           gap: 10,
           opacity: fadeAnim,
+          transform: [{translateX: slideAnim}],
         }}>
         {/* Right Column: Hero Anchor Card (56% width) */}
         <Pressable
@@ -731,6 +929,32 @@ export function RashidiCollageShowcase({
           </Pressable>
         </View>
       </Animated.View>
+      <View
+        accessibilityRole="tablist"
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 6,
+          marginTop: 9,
+        }}>
+        {(['fresh', 'baladi'] as const).map((tab) => (
+          <Pressable
+            key={tab}
+            accessibilityRole="tab"
+            accessibilityLabel={tab === 'fresh' ? 'عرض دواجن ومتبلات' : 'عرض بط وبلدي'}
+            accessibilityState={{selected: activeTab === tab}}
+            onPress={() => switchTab(tab)}
+            hitSlop={8}
+            style={{
+              width: activeTab === tab ? 18 : 7,
+              height: 7,
+              borderRadius: 4,
+              backgroundColor: activeTab === tab ? C.action : C.line,
+            }}
+          />
+        ))}
+      </View>
     </View>
   );
 }

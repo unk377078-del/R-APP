@@ -296,10 +296,11 @@ export function ProductCard({product,onPress,onAdd,compact=false,inCartQty=0}:an
   const badgeBg = product.badgeColor || (isOffer ? '#DC2626' : '#15803D');
 
   return (
-    <Animated.View style={{width:compact?(isSmallScreen?150:168):'48%',transform:[{scale:cardScale}],marginBottom:10}}>
-      <View style={[s.card,{width:'100%',padding:cardPadding,borderRadius:20,elevation:compact?3:2,marginBottom:0}]}>
+    <Animated.View style={{width:compact?(isSmallScreen?142:156):'48%',minWidth:0,flexShrink:compact?0:1,transform:[{scale:cardScale}],marginBottom:10}}>
+      <View style={[s.card,{width:'100%',minWidth:0,padding:cardPadding,borderRadius:18,elevation:compact?3:2,marginBottom:0,overflow:'hidden',alignItems:'stretch'}]}>
         <Pressable
           accessibilityRole="button"
+          style={{width:'100%',minWidth:0,alignItems:'stretch'}}
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
           onPress={()=>{
@@ -309,7 +310,7 @@ export function ProductCard({product,onPress,onAdd,compact=false,inCartQty=0}:an
           {/* Product Image Frame (Clean Studio Light & Shadow) */}
           <View
             style={{
-              height: compact ? (isSmallScreen ? 100 : 110) : (isSmallScreen ? 110 : 122),
+              height: compact ? (isSmallScreen ? 92 : 98) : (isSmallScreen ? 110 : 122),
               backgroundColor: isDarkMode() ? '#172234' : '#FFFFFF',
               borderRadius: 16,
               alignItems: 'center',
@@ -362,13 +363,17 @@ export function ProductCard({product,onPress,onAdd,compact=false,inCartQty=0}:an
             style={{
               fontFamily: 'Rubik_700Bold',
               fontWeight: '900',
-              fontSize: isSmallScreen ? 13 : 14.5,
-              lineHeight: 18,
+              fontSize: isSmallScreen ? 12.5 : 13.5,
+              lineHeight: 17,
               color: C.navy,
               textAlign: 'right',
               width: '100%',
+              maxWidth: '100%',
+              minWidth: 0,
+              flexShrink: 1,
             }}
-            numberOfLines={2}>
+            numberOfLines={2}
+            ellipsizeMode="tail">
             {product.name}
           </Txt>
           {!!product.subtitle?.trim() && (
@@ -379,18 +384,23 @@ export function ProductCard({product,onPress,onAdd,compact=false,inCartQty=0}:an
                 lineHeight: 14,
                 textAlign: 'right',
                 width: '100%',
+                maxWidth: '100%',
+                minWidth: 0,
+                flexShrink: 1,
                 marginTop: 2,
               }}
-              numberOfLines={2}>
+              numberOfLines={2}
+              ellipsizeMode="tail">
               {product.subtitle.trim()}
             </Txt>
           )}
+          {!product.subtitle?.trim() && <View style={{height:2}} />}
         </Pressable>
 
         {/* Pricing & Call-to-Action Bar */}
-        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:5,width:'100%'}}>
-          <View style={{alignItems:'flex-start'}}>
-            <Txt style={{fontSize:isSmallScreen?13.5:15,fontWeight:'900',color:C.action,textAlign:'right'}}>
+        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:6,paddingTop:6,paddingBottom:1,borderTopWidth:1,borderTopColor:C.line,width:'100%'}}>
+          <View style={{alignItems:'flex-start',flex:1,minWidth:0,marginEnd:6}}>
+            <Txt numberOfLines={1} ellipsizeMode="clip" style={{fontSize:isSmallScreen?15.5:16.5,lineHeight:21,fontWeight:'900',color:C.action,textAlign:'right',maxWidth:'100%',minWidth:0}}>
               {product.unit==='للقطعة'&&product.piecePrice?`${product.piecePrice} ج.م`:`${product.price} ج.م`}
             </Txt>
           </View>
@@ -428,7 +438,7 @@ export function ProductCard({product,onPress,onAdd,compact=false,inCartQty=0}:an
   );
 }
 
-export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
+export function ProductListCard({product,onPress,onCustomize,inCartQty=0}:any){
   const {width}=useWindowDimensions();
   const isSmallScreen=width<360;
   const imageSize=isSmallScreen?76:84;
@@ -449,7 +459,7 @@ export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
       Animated.spring(btnScale,{toValue:1,speed:22,bounciness:7,useNativeDriver:true}),
     ]).start();
     if(product.priceOnCall) onPress?.();
-    else if(onAdd) onAdd();
+    else if(onCustomize) onCustomize();
     else onPress?.();
   };
 
@@ -458,15 +468,17 @@ export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
 
   return (
     <Animated.View style={{width:'100%',transform:[{scale:cardScale}]}}>
-      <Pressable
-        accessibilityRole="button"
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onPress={()=>{
-          Haptics.selectionAsync().catch(()=>{});
-          onPress?.();
-        }}
-        style={[s.card,{padding:10,flexDirection:'row-reverse',alignItems:'center',minHeight:product.subtitle?.trim()?102:82,marginBottom:0,borderRadius:20}]}>
+      <View style={[s.card,{padding:12,flexDirection:'column',alignItems:'stretch',minWidth:0,minHeight:product.subtitle?.trim()?112:94,marginBottom:0,borderRadius:20,overflow:'hidden'}]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`عرض تفاصيل ${product.name}`}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
+          onPress={()=>{
+            Haptics.selectionAsync().catch(()=>{});
+            onPress?.();
+          }}
+          style={{flexDirection:'row-reverse',alignItems:'center',width:'100%',minWidth:0}}>
         {/* Image Frame (Studio Clean Light & Shadow) */}
         <View
           style={{
@@ -499,6 +511,14 @@ export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
             </View>
           )}
 
+          {product.badge && product.available && (
+            <View style={{position:'absolute',top:5,right:5,maxWidth:'92%',backgroundColor:badgeBg,paddingHorizontal:6,paddingVertical:2.5,borderRadius:8,zIndex:2,borderWidth:1,borderColor:'rgba(255,255,255,0.55)'}}>
+              <Txt numberOfLines={1} ellipsizeMode="tail" style={{fontSize:8.5,color:C.white,fontWeight:'900',textAlign:'right'}}>
+                {product.badge}
+              </Txt>
+            </View>
+          )}
+
           {!product.available && (
             <View style={[StyleSheet.absoluteFill,{backgroundColor:'rgba(15,23,42,0.65)',alignItems:'center',justifyContent:'center',zIndex:3}]}>
               <View style={{backgroundColor:C.red,paddingHorizontal:7,paddingVertical:3,borderRadius:8}}>
@@ -509,27 +529,20 @@ export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
         </View>
 
         {/* Content Info */}
-        <View style={{flex:1,marginEnd:12,alignItems:'flex-end',justifyContent:'center'}}>
-          {product.badge && product.available && (
-            <View style={{backgroundColor:badgeBg,paddingHorizontal:8,paddingVertical:3,borderRadius:8,marginBottom:4,borderWidth:1,borderColor:'rgba(255,255,255,0.4)'}}>
-              <Txt style={{fontSize:9,color:C.white,fontWeight:'900',textAlign:'right'}}>
-                {product.badge}
-              </Txt>
-            </View>
-          )}
-
-          <Txt numberOfLines={1} style={{fontFamily:'Rubik_700Bold',fontSize:isSmallScreen?15:16.5,fontWeight:'900',color:C.navy,textAlign:'right',width:'100%'}}>
+        <View style={{flex:1,flexShrink:1,minWidth:0,marginEnd:12,alignItems:'flex-end',justifyContent:'center'}}>
+          <Txt numberOfLines={2} ellipsizeMode="tail" style={{fontFamily:'Rubik_700Bold',fontSize:isSmallScreen?15:16.5,fontWeight:'900',color:C.navy,textAlign:'right',width:'100%',maxWidth:'100%',minWidth:0,flexShrink:1,lineHeight:19}}>
             {product.name}
           </Txt>
           {!!product.subtitle?.trim() && (
-            <Txt numberOfLines={2} style={{fontSize:isSmallScreen?10.5:11.5,color:C.muted,lineHeight:15,marginTop:2,textAlign:'right',width:'100%'}}>
+            <Txt numberOfLines={2} ellipsizeMode="tail" style={{fontSize:isSmallScreen?10.5:11.5,color:C.muted,lineHeight:15,marginTop:2,textAlign:'right',width:'100%',maxWidth:'100%',minWidth:0,flexShrink:1}}>
               {product.subtitle.trim()}
             </Txt>
           )}
-
-          <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',width:'100%',marginTop:4}}>
-            <View style={{alignItems:'flex-start'}}>
-              <Txt style={{fontSize:isSmallScreen?14.5:16.5,fontWeight:'900',color:C.action,textAlign:'right'}}>
+        </View>
+        </Pressable>
+          <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',width:'100%',marginTop:8,paddingTop:8,minHeight:44,borderTopWidth:1,borderTopColor:C.line}}>
+            <View style={{alignItems:'flex-start',flex:1,minWidth:0,marginEnd:8}}>
+              <Txt numberOfLines={1} style={{fontSize:isSmallScreen?14.5:16.5,fontWeight:'900',color:C.action,textAlign:'right',maxWidth:'100%'}}>
                 {product.unit==='للقطعة'&&product.piecePrice?`${product.piecePrice} ج.م`:`${product.price} ج.م`}
               </Txt>
             </View>
@@ -537,6 +550,8 @@ export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
             <Animated.View style={{transform:[{scale:btnScale}]}}>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={product.priceOnCall?'الاتصال للاستفسار عن '+product.name:'اختيار تفاصيل '+product.name}
+                accessibilityHint={product.priceOnCall?'يفتح خيارات التواصل':'يفتح تفاصيل المنتج لاختيار الكمية والتقطيع'}
                 onPress={handleBtnPress}
                 disabled={!product.available}
                 style={{
@@ -556,8 +571,7 @@ export function ProductListCard({product,onPress,onAdd,inCartQty=0}:any){
               </Pressable>
             </Animated.View>
           </View>
-        </View>
-      </Pressable>
+      </View>
     </Animated.View>
   );
 }

@@ -1,9 +1,9 @@
 export type PrepGroup = { type:string; label:string; subOptions:string[] };
 export type BadgeOption = { name:string; color:string };
-export type Product = { id:string; name:string; category:string; subtitle?:string; weightNote?:string; price:number; piecePrice?:number; unit:string; emoji:string; image?:string; imageUri?:string; badge?:string; badgeColor?:string; available:boolean; stock:number; sizes?:string[]; prepOptions?:string[]; prepGroups?:PrepGroup[]; allowHalfUnit?:boolean; allowSellingByKilo?:boolean; allowSellingByPiece?:boolean; priceOnCall?:boolean; featured?:boolean; offer?:boolean; offerOrder?:number; offerDescription?:string; originalPrice?:number; originalPiecePrice?:number };
+export type Product = { id:string; name:string; category:string; subtitle?:string; weightNote?:string; price:number; piecePrice?:number; unit:string; emoji:string; image?:string; imageUri?:string; badge?:string; badgeColor?:string; available:boolean; stock:number; sizes?:string[]; prepOptions?:string[]; prepGroups?:PrepGroup[]; allowHalfUnit?:boolean; allowSellingByKilo?:boolean; allowSellingByPiece?:boolean; priceOnCall?:boolean; featured?:boolean; offer?:boolean; offerOrder?:number; offerDescription?:string; offerPrice?:number; offerOriginalPrice?:number; offerImageUri?:string; originalPrice?:number; originalPiecePrice?:number };
 export type CartLine = { id:string; productId:string; name:string; price:number; unit:string; emoji:string; quantity:number; size:string; options:string[]; selectedPrep?:string; selectedSubOption?:string; note:string };
 export type Coupon = { code:string; type:'percent'|'fixed'; value:number; minimum:number; maxDiscount?:number; maxUses?:number; expiresAt:number; active:boolean; uses:number; popup:boolean; eligibleCustomerIds?:string[] };
-export type Order = { id:string; docId?:string; orderNumber?:number; total:number; subtotal:number; discount:number; pointsUsed?:number; loyaltyDiscountAmount?:number; pointsEarned?:number; couponCode?:string; deliveryFee?:number; customerDocumentId?:string; status:string; createdAt:number; updatedAt?:number; customer:string; phone:string; email?:string; items:CartLine[]; address:string; addressDetails?:{zone:string;street:string;building:string;floor?:string;apartment?:string;coords:string;fullAddress:string}; payment:string; schedule:string; note:string };
+export type Order = { id:string; docId?:string; orderNumber?:number; total:number; subtotal:number; discount:number; pointsUsed?:number; loyaltyDiscountAmount?:number; pointsEarned?:number; couponCode?:string; deliveryFee?:number; customerDocumentId?:string; status:string; createdAt:number; updatedAt?:number; feedbackSubmitted?:boolean; feedbackRating?:number; feedbackIssueType?:string; feedbackComment?:string; customer:string; phone:string; email?:string; items:CartLine[]; address:string; addressDetails?:{zone:string;street:string;building:string;floor?:string;apartment?:string;coords:string;fullAddress:string}; payment:string; schedule:string; note:string };
 export type Banner = { id:string; title:string; subtitle:string; emoji:string; color:string; image?:string; imageUri?:string; active:boolean };
 export type AppNotice = { id:string; title:string; message:string; kind:'promo'|'order'; createdAt:number; target:string; read?:boolean };
 export type AppStory = {
@@ -51,6 +51,18 @@ export type RashidiShowcaseConfig = {
   intervalSeconds: number;
   preset1: ShowcasePreset;
   preset2: ShowcasePreset;
+};
+
+export type CustomOffer = {
+  id: string;
+  title: string;
+  description: string;
+  imageUri: string;
+  price?: number;
+  originalPrice?: number;
+  productIds: string[];
+  active: boolean;
+  createdAt: number;
 };
 
 export const defaultShowcaseConfig: RashidiShowcaseConfig = {

@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import { Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { categories, Product } from './models';
+import { Product } from './models';
 import { AppState } from './store';
 import { C, fontRuqaaBold, s, isDarkMode } from './theme';
 import { Button, ProductListCard, ProductListSkeleton, Txt } from './ui';
@@ -32,7 +32,17 @@ export function ProductsScreen({state,setState,onProduct,onAdd,filter,setFilter,
   const isOfferFilter = filter === 'عروض' || filter === 'عروض التوفير' || filter === 'عروض التوفير 🔥';
 
   const filterCategories = useMemo(() => {
-    return ['الكل', 'عروض التوفير 🔥', ...categories.filter(c => c !== 'الكل')];
+    return [
+      'الكل',
+      'عروض التوفير 🔥',
+      'فراخ',
+      'أجزاء دواجن',
+      'حمام وسمان',
+      'بط',
+      'رومي',
+      'متبلات',
+      'أخرى وأرانب',
+    ];
   }, []);
 
   const products=useMemo(()=>{
@@ -205,7 +215,7 @@ export function ProductsScreen({state,setState,onProduct,onAdd,filter,setFilter,
                 product={p}
                 inCartQty={getInCartQty(p.id)}
                 onPress={() => onProduct(p)}
-                onAdd={() => onAdd?.(p)}
+                onCustomize={() => onProduct(p)}
               />
             ))}
           </View>
