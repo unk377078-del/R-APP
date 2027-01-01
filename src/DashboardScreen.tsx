@@ -830,7 +830,7 @@ function MediaLibraryTab({
   );
 }
 
-export function DashboardScreen({state,setState,notify,onClose,firebaseStatus='offline',initialTab='الملخص',onProductChange,onProductDelete,onBannersChange,onShowcaseChange,onStoriesChange,onCategoryImagesChange,onBranchImagesChange,onBadgesChange,onLoyaltyChange,onOrderStatus,onCouponChange,onCouponDelete,onBroadcast,onStoreStatusChange}:any){const [cloudOrders,setCloudOrders]=useState<Order[]>([]);const contentScroll=useRef<any>(null);useEffect(()=>{return subscribeOrders('',true,(orders)=>{setCloudOrders(orders);setState((curr:AppState)=>{const map=new Map<string,Order>();(curr.orders||[]).forEach(o=>map.set(String(o.id),o));orders.forEach(o=>{const existing=map.get(String(o.id));if(!existing||(o.updatedAt||o.createdAt||0)>=(existing.updatedAt||existing.createdAt||0)){map.set(String(o.id),o)}});return{...curr,orders:Array.from(map.values()).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))}})},()=>notify('تعذر تحميل الطلبات من السحابة'))},[]);const previousOrderIdsRef=useRef<Set<string>|null>(null);useEffect(()=>{if(!cloudOrders.length)return;if(previousOrderIdsRef.current===null){previousOrderIdsRef.current=new Set(cloudOrders.map(o=>o.id));return}const previous=previousOrderIdsRef.current;const newOrders=cloudOrders.filter(o=>!previous.has(o.id));if(newOrders.length>0){playNewOrderSound();notify(`🔔 وصل طلب جديد: #${newOrders[0].id} بقيمة ${money(newOrders[0].total)}`)}previousOrderIdsRef.current=new Set(cloudOrders.map(o=>o.id))},[cloudOrders]);const [storeIsOpen,setStoreIsOpen]=useState(state.storeStatus?.isOpen??true);const [storeMessage,setStoreMessage]=useState(state.storeStatus?.message||'');const [storeNextOpen,setStoreNextOpen]=useState(state.storeStatus?.nextOpenTime||'');const [savingStatus,setSavingStatus]=useState(false);useEffect(()=>{if(state.storeStatus){setStoreIsOpen(state.storeStatus.isOpen);setStoreMessage(state.storeStatus.message||'');setStoreNextOpen(state.storeStatus.nextOpenTime||'')}},[state.storeStatus]);const saveStatus=async()=>{setSavingStatus(true);const newStatus={isOpen:storeIsOpen,message:storeMessage.trim()||(storeIsOpen?'المتجر مفتوح ويستقبل طلباتكم الآن':'نعتذر، المتجر مغلق مؤقتاً لضغط العمل.'),nextOpenTime:storeNextOpen.trim()};setState((current:AppState)=>({...current,storeStatus:newStatus}));try{await onStoreStatusChange?.(newStatus);notify(storeIsOpen?'تم فتح المتجر واستقبال الطلبات':'تم تفعيل إغلاق المتجر مؤقتاً')}catch(e:any){Alert.alert('تعذر الحفظ',e?.message||'تحقق من الاتصال')}finally{setSavingStatus(false)}};const [tab,setTab]=useState(initialTab||'الملخص');
+export function DashboardScreen({state,setState,notify,onClose,firebaseStatus='offline',initialTab='الملخص',onProductChange,onProductDelete,onBannersChange,onShowcaseChange,onStoriesChange,onCategoryImagesChange,onBranchImagesChange,onBadgesChange,onLoyaltyChange,onOrderStatus,onOrderDelete,onCouponChange,onCouponDelete,onBroadcast,onStoreStatusChange}:any){const [cloudOrders,setCloudOrders]=useState<Order[]>([]);const contentScroll=useRef<any>(null);useEffect(()=>{return subscribeOrders('',true,(orders)=>{setCloudOrders(orders);setState((curr:AppState)=>{const map=new Map<string,Order>();(curr.orders||[]).forEach(o=>map.set(String(o.id),o));orders.forEach(o=>{const existing=map.get(String(o.id));if(!existing||(o.updatedAt||o.createdAt||0)>=(existing.updatedAt||existing.createdAt||0)){map.set(String(o.id),o)}});return{...curr,orders:Array.from(map.values()).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))}})},()=>notify('تعذر تحميل الطلبات من السحابة'))},[]);const previousOrderIdsRef=useRef<Set<string>|null>(null);useEffect(()=>{if(!cloudOrders.length)return;if(previousOrderIdsRef.current===null){previousOrderIdsRef.current=new Set(cloudOrders.map(o=>o.id));return}const previous=previousOrderIdsRef.current;const newOrders=cloudOrders.filter(o=>!previous.has(o.id));if(newOrders.length>0){playNewOrderSound();notify(`🔔 وصل طلب جديد: #${newOrders[0].id} بقيمة ${money(newOrders[0].total)}`)}previousOrderIdsRef.current=new Set(cloudOrders.map(o=>o.id))},[cloudOrders]);const [storeIsOpen,setStoreIsOpen]=useState(state.storeStatus?.isOpen??true);const [storeMessage,setStoreMessage]=useState(state.storeStatus?.message||'');const [storeNextOpen,setStoreNextOpen]=useState(state.storeStatus?.nextOpenTime||'');const [savingStatus,setSavingStatus]=useState(false);useEffect(()=>{if(state.storeStatus){setStoreIsOpen(state.storeStatus.isOpen);setStoreMessage(state.storeStatus.message||'');setStoreNextOpen(state.storeStatus.nextOpenTime||'')}},[state.storeStatus]);const saveStatus=async()=>{setSavingStatus(true);const newStatus={isOpen:storeIsOpen,message:storeMessage.trim()||(storeIsOpen?'المتجر مفتوح ويستقبل طلباتكم الآن':'نعتذر، المتجر مغلق مؤقتاً لضغط العمل.'),nextOpenTime:storeNextOpen.trim()};setState((current:AppState)=>({...current,storeStatus:newStatus}));try{await onStoreStatusChange?.(newStatus);notify(storeIsOpen?'تم فتح المتجر واستقبال الطلبات':'تم تفعيل إغلاق المتجر مؤقتاً')}catch(e:any){Alert.alert('تعذر الحفظ',e?.message||'تحقق من الاتصال')}finally{setSavingStatus(false)}};const [tab,setTab]=useState(initialTab||'الملخص');
   const [cloudPickerConfig, setCloudPickerConfig] = useState<{ visible: boolean; title: string; onSelect: (url: string) => void }>({ visible: false, title: '', onSelect: () => {} });
   const openCloudPicker = (title: string, onSelect: (url: string) => void) => { setCloudPickerConfig({ visible: true, title, onSelect }); };
  useEffect(()=>{if(initialTab)setTab(initialTab)},[initialTab]);const openTab=(next:string)=>{setTab(next);requestAnimationFrame(()=>contentScroll.current?.scrollTo({y:0,animated:true}))};const [name,setName]=useState('');const [price,setPrice]=useState('');const [category,setCategory]=useState('فراخ');const [newProductImageUri,setNewProductImageUri]=useState('');const [productSearch,setProductSearch]=useState('');const [productFilter,setProductFilter]=useState('الكل');const [bannerTitle,setBannerTitle]=useState('');const [bannerSubtitle,setBannerSubtitle]=useState('');const [bannerImage,setBannerImage]=useState('hero-chicken');const [bannerImageUri,setBannerImageUri]=useState('');const [code,setCode]=useState('');const [value,setValue]=useState('10');const [minimum,setMinimum]=useState('200');const [maxDiscount,setMaxDiscount]=useState('');const [maxUses,setMaxUses]=useState('');const [orderFilter,setOrderFilter]=useState('الكل');const [orderSearch,setOrderSearch]=useState('');const [orderTimeFilter,setOrderTimeFilter]=useState<'all'|'today'|'7d'>('all');const [customerFilter,setCustomerFilter]=useState('الكل');const [customerSearch,setCustomerSearch]=useState('');const [type,setType]=useState<'percent'|'fixed'>('percent');const [duration,setDuration]=useState('3');const [popup,setPopup]=useState(false);const [broadcast,setBroadcast]=useState('');const [broadcastCoupon,setBroadcastCoupon]=useState('');const [sendingBroadcast,setSendingBroadcast]=useState(false);const [syncing,setSyncing]=useState(false);const [badgeName,setBadgeName]=useState('');const [badgeColor,setBadgeColor]=useState('#237A57');const [currentAdminPassword,setCurrentAdminPassword]=useState('');const [newAdminPassword,setNewAdminPassword]=useState('');const [confirmAdminPassword,setConfirmAdminPassword]=useState('');const [savingAdminPassword,setSavingAdminPassword]=useState(false);const addProduct=()=>{if(!name.trim()||!Number(price))return Alert.alert('بيانات ناقصة','اكتب اسم المنتج وسعراً صحيحاً.');const p:Product={id:`p${Date.now()}`,name:name.trim(),category,price:Number(price),unit:'للكيلو',emoji:'',prepGroups:category==='فراخ'||category==='بط'?birdPrepGroups:[{type:'WHOLE',label:'سليم',subOptions:[]},{type:'CUT',label:'تقطيع',subOptions:['4 قطع','8 قطع','بالطول','بالعرض']}],image:category==='بط'?'duck':category==='حمام وسمان'?'pigeon':category==='متبلات'?'shish':'chicken',imageUri:newProductImageUri.trim()||undefined,available:true,stock:20};setState((x:AppState)=>({...x,products:[p,...x.products]}));onProductChange?.(p);setName('');setPrice('');setNewProductImageUri('');notify('تمت إضافة المنتج')};const addCoupon=()=>{const days=Number(duration);const usageLimit=maxUses.trim()?Number(maxUses):undefined;if(!code.trim()||!Number.isFinite(Number(minimum))||Number(minimum)<0||!Number.isFinite(Number(value))||Number(value)<=0||!Number.isFinite(days)||days<=0||(type==='percent'&&Number(value)>100)||(type==='percent'&&maxDiscount.trim()&&(!Number.isFinite(Number(maxDiscount))||Number(maxDiscount)<=0))||(maxUses.trim()&&(!Number.isInteger(Number(maxUses))||Number(maxUses)<=0)))return Alert.alert('بيانات غير صحيحة','أدخل كوداً وخصماً صحيحاً، ومدة بالأيام، وحد استخدام صحيحاً أو اتركه فارغاً بلا حد.');if(state.coupons.some((c:Coupon)=>c.code===code.trim().toUpperCase()))return Alert.alert('الكود موجود','اختر كوداً مختلفاً.');const c:Coupon={code:code.trim().toUpperCase(),type,value:Number(value),minimum:Number(minimum)||0,maxDiscount:type==='percent'?Number(maxDiscount)||undefined:undefined,maxUses:usageLimit,expiresAt:Date.now()+days*86400000,active:true,uses:0,popup};setState((x:AppState)=>({...x,coupons:[c,...x.coupons],notices:popup?[{id:`n${Date.now()}`,title:'كوبون جديد',message:`استخدم ${c.code} واحصل على خصم`,kind:'promo',createdAt:Date.now(),target:'rewards'},...x.notices]:x.notices}));onCouponChange?.(c);notify('تم إنشاء الكوبون');setCode('');setMaxDiscount('');setMaxUses('')};const addNotice=(title:string,message:string,target='home')=>{const n:AppNotice={id:`n${Date.now()}`,title,message,kind:'promo',createdAt:Date.now(),target};setState((x:AppState)=>({...x,notices:[n,...x.notices]}));notify('تم بث الإشعار داخل هذا الجهاز')};const setStatus = async (id: string, status: string, targetPhone = '', targetEmail = '', docId = '') => {
@@ -876,6 +876,22 @@ export function DashboardScreen({state,setState,notify,onClose,firebaseStatus='o
     }
   } catch (err: any) {
     console.warn('Sync order status error:', err);
+  }
+};
+const removeOrder = async (order: Order) => {
+  const strId = String(order.id);
+  const targetId = order.docId || strId;
+  setCloudOrders((prev) => prev.filter((o) => String(o.id) !== strId && (o.docId || '') !== targetId));
+  setState((curr: AppState) => ({
+    ...curr,
+    orders: (curr.orders || []).filter((o: Order) => String(o.id) !== strId && (o.docId || '') !== targetId),
+  }));
+  try {
+    if (onOrderDelete) await onOrderDelete(targetId);
+    notify(`🗑️ تم حذف الطلب #${strId} نهائياً`);
+  } catch (err: any) {
+    console.warn('Delete order error:', err);
+    notify('تعذر حذف الطلب من السحابة');
   }
 };
 const expires = (c: Coupon) => Math.max(0, Math.ceil((c.expiresAt - Date.now()) / 86400000));
@@ -1088,6 +1104,13 @@ const deliveredOrders=orders.filter((order:Order)=>/تم التسليم|مكتم
         key={order.id}
         order={order}
         onStatus={(status: string) => setStatus(order.id, status, order.phone, order.email, order.docId)}
+        onDelete={() =>
+          confirmAction(
+            'حذف الطلب نهائياً',
+            `هل أنت متأكد من حذف الطلب #${order.id} نهائياً من لوحة التحكم وقاعدة البيانات؟`,
+            () => removeOrder(order),
+          )
+        }
       />
     ))
   )}
@@ -1126,7 +1149,7 @@ function BannerAdminRow({banner,onUpdate,onDelete,onPickCloud}:any){
  </View>;
 }
 
-function OrderAdmin({ order, onStatus }: any) {
+function OrderAdmin({ order, onStatus, onDelete }: any) {
   const [expanded, setExpanded] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState<string | null>(null);
 
@@ -1479,6 +1502,25 @@ ${itemsSummary}
             />
           ))}
         </View>
+        {onDelete && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="حذف الطلب"
+            onPress={onDelete}
+            style={({ pressed }) => ({
+              marginTop: 8,
+              paddingVertical: 8,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: 'rgba(214,40,50,0.45)',
+              backgroundColor: 'rgba(214,40,50,0.08)',
+              alignItems: 'center',
+              opacity: pressed ? 0.7 : 1,
+            })}
+          >
+            <Txt style={{ color: C.red, fontWeight: '800', fontSize: 12 }}>🗑️ حذف الطلب نهائياً</Txt>
+          </Pressable>
+        )}
       </View>
 
       {/* Toggle Expand Items */}

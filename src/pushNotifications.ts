@@ -164,3 +164,14 @@ export async function notifyAdminOrderFeedbackIssuePush(orderId: string, rating:
     data: { orderId, target: 'orders' },
   });
 }
+
+export async function notifyAdminOrderCancelledPush(orderId: string, customerName: string): Promise<void> {
+  const tokens = await getAdminTokens();
+  if (tokens.length === 0) return;
+  await sendExpoPushMessages(tokens, {
+    title: `تم إلغاء طلب #${orderId}`,
+    body: `قام العميل ${customerName || ''} بإلغاء الطلب قبل بدء التجهيز.`.trim(),
+    channelId: 'orders',
+    data: { orderId, target: 'orders' },
+  });
+}

@@ -8,14 +8,14 @@
 - **تحميل ملف التثبيت المباشر (APK)**:
   👉 [**تحميل Al-Rashidi-Poultry.apk**](https://github.com/unk377078-del/R-APP/raw/main/release/Al-Rashidi-Poultry.apk)
 - **ملف حزمة جوجل بلاي (AAB)**:
-  👉 [**تحميل Al-Rashidi-Poultry.aab**](https://github.com/unk377078-del/R-APP/raw/main/release/Al-Rashidi-Poultry.aab)
+  👉 [**تحميل Al-Rashidi-Poultry-v1.1.14-build25.aab**](https://github.com/unk377078-del/R-APP/raw/main/release/Al-Rashidi-Poultry-v1.1.14-build25.aab)
 
 ---
 
 ### 📋 معلومات الإصدار الحالي:
-- **رقم الإصدار (Version Name)**: `1.1.1`
-- **رمز البناء (Build Code)**: `12`
-- **تاريخ التحديث**: نوفمبر 2026
+- **رقم الإصدار (Version Name)**: `1.1.14`
+- **رمز البناء (Build Code)**: `25`
+- **تاريخ التحديث**: ديسمبر 2026
 - **المميزات المضافة**:
   - تفعيل أنصاف الوحدات (0.5) لجميع منتجات الحمام، السمان، البيض، والمتبلات.
   - إمكانية زيادة ونقصان الكميات بمقدار 0.5 مباشرة من شاشة المنتج ومن داخل السلة.

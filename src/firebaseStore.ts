@@ -3,13 +3,14 @@ import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, 
 import type { Unsubscribe } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { httpsCallable } from 'firebase/functions';
-import { AppNotice, AppStory, BadgeOption, Banner, CartLine, CustomOffer, Order, PrepGroup, Product, RashidiShowcaseConfig } from './models';
+import { AppNotice, AppStory, BadgeOption, Banner, CartLine, CustomOffer, isOrderPending, Order, PrepGroup, Product, RashidiShowcaseConfig } from './models';
 import { StoreStatus } from './store';
 import { auth, firestore, isFirebaseConfigured, storage } from './firebase';
 import { uploadImageToCloud } from './cloudMedia';
 import { isNoticeCleared, isNoticeRead } from './notificationsStorage';
 import {
   notifyAdminNewOrderPush,
+  notifyAdminOrderCancelledPush,
   notifyAdminOrderFeedbackIssuePush,
   notifyCustomerOrderStatusPush,
   sendPromotionPushDirect,
@@ -627,6 +628,102 @@ export async function updateFirestoreOrderStatus(orderId: string, status: string
   notifyCustomerOrderStatusPush(ownerUid, orderId, status, targetEmail).catch((err) => {
     console.warn('Customer status push warning:', err);
   });
+}
+
+export async function cancelCustomerOrderInFirestore(orderId: string): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
+  const cleanId = String(orderId || '').trim();
+  if (!cleanId) throw new Error('معرف الطلب غير صالح');
+
+  let orderRef = doc(firestore, 'orders', cleanId);
+  let snap = await getDoc(orderRef);
+  if (!snap.exists()) {
+    const num = parseInt(cleanId, 10);
+    let q = query(collection(firestore, 'orders'), where('displayId', '==', cleanId), limit(1));
+    let found = await getDocs(q);
+    if (found.empty && !isNaN(num) && num > 0) {
+      q = query(collection(firestore, 'orders'), where('orderNumber', '==', num), limit(1));
+      found = await getDocs(q);
+    }
+    if (found.empty) {
+      q = query(collection(firestore, 'orders'), where('orderId', '==', cleanId), limit(1));
+      found = await getDocs(q);
+    }
+    if (found.empty) throw new Error('لم يتم العثور على الطلب في قاعدة البيانات');
+    orderRef = found.docs[0].ref;
+    snap = found.docs[0];
+  }
+
+  let customerName = '';
+  let displayOrderId = cleanId;
+  const now = Date.now();
+
+  await runTransaction(firestore, async (transaction) => {
+    const txSnap = await transaction.get(orderRef);
+    if (!txSnap.exists()) throw new Error('لم يتم العثور على الطلب');
+    const data = txSnap.data() || {};
+    const currentStatus = String(data.status || '');
+    if (!isOrderPending(currentStatus)) {
+      throw new Error('تعذر إلغاء الطلب؛ وفقاً لسياسة الإلغاء لا يمكن الإلغاء بعد بدء التجهيز أو التوصيل.');
+    }
+    customerName = String(data.customerName || '');
+    displayOrderId = String(data.displayId || data.orderNumber || cleanId);
+
+    const pointsUsed = Math.max(0, Math.floor(numberOr(data.pointsUsed, 0)));
+    const customerDocumentId = String(data.customerDocumentId || '');
+    if (pointsUsed > 0 && customerDocumentId && !data.pointsRefundedAt) {
+      const userRef = doc(firestore!, 'users', customerDocumentId);
+      const userSnap = await transaction.get(userRef);
+      if (userSnap.exists() && String(userSnap.data().role || '').toUpperCase() === 'CUSTOMER') {
+        const currentPoints = Math.floor(numberOr(userSnap.data().loyaltyPoints, 0));
+        transaction.set(userRef, { loyaltyPoints: currentPoints + pointsUsed }, { merge: true });
+      }
+      transaction.update(orderRef, {
+        status: 'ملغي',
+        cancelledBy: 'customer',
+        cancelledAt: now,
+        updatedAt: now,
+        pointsRefundedAt: now,
+      });
+    } else {
+      transaction.update(orderRef, {
+        status: 'ملغي',
+        cancelledBy: 'customer',
+        cancelledAt: now,
+        updatedAt: now,
+      });
+    }
+  });
+
+  notifyAdminOrderCancelledPush(displayOrderId, customerName).catch((err) => {
+    console.warn('Admin cancel push warning:', err);
+  });
+}
+
+export async function deleteOrderFromFirestore(orderId: string): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
+  const cleanId = String(orderId || '').trim();
+  if (!cleanId) throw new Error('معرف الطلب غير صالح');
+
+  let orderRef = doc(firestore, 'orders', cleanId);
+  const directSnap = await getDoc(orderRef);
+  if (!directSnap.exists()) {
+    const num = parseInt(cleanId, 10);
+    let q = query(collection(firestore, 'orders'), where('displayId', '==', cleanId), limit(1));
+    let found = await getDocs(q);
+    if (found.empty && !isNaN(num) && num > 0) {
+      q = query(collection(firestore, 'orders'), where('orderNumber', '==', num), limit(1));
+      found = await getDocs(q);
+    }
+    if (found.empty) {
+      q = query(collection(firestore, 'orders'), where('orderId', '==', cleanId), limit(1));
+      found = await getDocs(q);
+    }
+    if (found.empty) return;
+    orderRef = found.docs[0].ref;
+  }
+
+  await deleteDoc(orderRef);
 }
 
 export function subscribeOrders(ownerUid: string, isAdmin: boolean, onOrders: (orders: Order[]) => void, onError: (error: Error) => void): Unsubscribe | undefined {
