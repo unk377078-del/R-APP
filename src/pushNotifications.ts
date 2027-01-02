@@ -16,27 +16,33 @@ function normalizeEmail(value?: string | null): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
-export async function registerExpoPushToken(token: string, platform: string): Promise<void> {
+function normalizePhone(value?: string | null): string {
+  const digits = String(value || '').replace(/\D/g, '').replace(/^00/, '');
+  if (digits.startsWith('20') && digits.length === 12) return `0${digits.slice(2)}`;
+  return digits;
+}
+
+export async function registerExpoPushToken(token: string, platform: string, phone = ''): Promise<void> {
   if (!firestore || !auth?.currentUser) return;
   const trimmed = token.trim();
   if (!PUSH_TOKEN_RE.test(trimmed)) return;
 
   const user = auth.currentUser;
   const email = normalizeEmail(user.email);
+  const normPhone = normalizePhone(phone);
   const tokenId = trimmed.replace(/[^a-zA-Z0-9_-]/g, '_');
 
-  await setDoc(
-    doc(firestore, 'push_tokens', tokenId),
-    {
-      token: trimmed,
-      platform: platform || 'unknown',
-      uid: user.uid,
-      email,
-      emails: email ? [email] : [],
-      updatedAt: Date.now(),
-    },
-    { merge: true },
-  );
+  const payload: Record<string, unknown> = {
+    token: trimmed,
+    platform: platform || 'unknown',
+    uid: user.uid,
+    email,
+    emails: email ? [email] : [],
+    updatedAt: Date.now(),
+  };
+  if (normPhone) payload.phone = normPhone;
+
+  await setDoc(doc(firestore, 'push_tokens', tokenId), payload, { merge: true });
 }
 
 export async function sendExpoPushMessages(tokens: string[], notification: ExpoPushPayload): Promise<number> {
@@ -54,6 +60,7 @@ export async function sendExpoPushMessages(tokens: string[], notification: ExpoP
       title: notification.title,
       body: notification.body,
       data: notification.data || {},
+      _displayInForeground: true,
     }));
 
     try {
@@ -61,12 +68,24 @@ export async function sendExpoPushMessages(tokens: string[], notification: ExpoP
         method: 'POST',
         headers: {
           Accept: 'application/json',
-          'Accept-encoding': 'gzip, deflate',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(messages),
       });
-      if (response.ok) sent += batch.length;
+      if (!response.ok) {
+        console.warn('Expo push HTTP error:', response.status);
+        continue;
+      }
+      const json = await response.json().catch(() => null);
+      const tickets = Array.isArray(json?.data) ? json.data : json?.data ? [json.data] : [];
+      if (tickets.length === 0) {
+        sent += batch.length;
+      } else {
+        for (const ticket of tickets) {
+          if (ticket?.status === 'ok') sent += 1;
+          else if (ticket?.status === 'error') console.warn('Expo push ticket error:', ticket?.message, ticket?.details);
+        }
+      }
     } catch (error) {
       console.warn('Expo push send error:', error);
     }
@@ -74,28 +93,37 @@ export async function sendExpoPushMessages(tokens: string[], notification: ExpoP
   return sent;
 }
 
-async function getTokensByUidOrEmail(uid: string, email = ''): Promise<string[]> {
+async function getTokensByUidOrEmail(uid: string, email = '', phone = ''): Promise<string[]> {
   if (!firestore) return [];
-  const tokens: string[] = [];
+  const tokens = new Set<string>();
 
   if (uid) {
     const snap = await getDocs(query(collection(firestore, 'push_tokens'), where('uid', '==', uid)));
     snap.forEach((d) => {
       const tok = d.data()?.token;
-      if (typeof tok === 'string') tokens.push(tok);
+      if (typeof tok === 'string') tokens.add(tok);
     });
   }
 
   const normalized = normalizeEmail(email);
-  if (tokens.length === 0 && normalized) {
+  if (normalized) {
     const snap = await getDocs(query(collection(firestore, 'push_tokens'), where('emails', 'array-contains', normalized)));
     snap.forEach((d) => {
       const tok = d.data()?.token;
-      if (typeof tok === 'string') tokens.push(tok);
+      if (typeof tok === 'string') tokens.add(tok);
     });
   }
 
-  return tokens;
+  const normPhone = normalizePhone(phone);
+  if (normPhone) {
+    const snap = await getDocs(query(collection(firestore, 'push_tokens'), where('phone', '==', normPhone)));
+    snap.forEach((d) => {
+      const tok = d.data()?.token;
+      if (typeof tok === 'string') tokens.add(tok);
+    });
+  }
+
+  return Array.from(tokens);
 }
 
 async function getAdminTokens(): Promise<string[]> {
@@ -114,8 +142,9 @@ export async function notifyCustomerOrderStatusPush(
   orderId: string,
   status: string,
   targetEmail = '',
+  targetPhone = '',
 ): Promise<void> {
-  const tokens = await getTokensByUidOrEmail(ownerUid, targetEmail);
+  const tokens = await getTokensByUidOrEmail(ownerUid, targetEmail, targetPhone);
   if (tokens.length === 0) return;
   await sendExpoPushMessages(tokens, {
     title: `تحديث طلب طيور الرشيدي #${orderId}`,
@@ -136,22 +165,27 @@ export async function notifyAdminNewOrderPush(orderId: string, customerName: str
   });
 }
 
-export async function sendPromotionPushDirect(title: string, body: string, couponCode = ''): Promise<number> {
-  if (!firestore) return 0;
+export async function sendPromotionPushDirect(
+  title: string,
+  body: string,
+  couponCode = '',
+): Promise<{ totalTokens: number; sent: number }> {
+  if (!firestore) return { totalTokens: 0, sent: 0 };
   const snap = await getDocs(collection(firestore, 'push_tokens'));
   const tokens: string[] = [];
   snap.forEach((d) => {
     const tok = d.data()?.token;
     if (typeof tok === 'string') tokens.push(tok);
   });
-  if (tokens.length === 0) return 0;
+  if (tokens.length === 0) return { totalTokens: 0, sent: 0 };
 
-  return sendExpoPushMessages(tokens, {
+  const sent = await sendExpoPushMessages(tokens, {
     title,
     body: couponCode ? `${body}\nكود الخصم: ${couponCode}` : body,
     channelId: 'promotions',
     data: { target: 'home', couponCode },
   });
+  return { totalTokens: tokens.length, sent };
 }
 
 export async function notifyAdminOrderFeedbackIssuePush(orderId: string, rating: number, issueType: string): Promise<void> {

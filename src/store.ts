@@ -99,6 +99,7 @@ export type AppState = {
   stories?: AppStory[];
   showcase?: RashidiShowcaseConfig;
   customOffers?: CustomOffer[];
+  brandIconUri?: string;
   categoryImages?: Record<string, string>;
   branchImages?: Record<string, string>;
   badges: BadgeOption[];
@@ -134,6 +135,7 @@ export const initialState: AppState = {
   stories: defaultStories,
   showcase: defaultShowcaseConfig,
   customOffers: [],
+  brandIconUri: '',
   categoryImages: {},
   branchImages: {},
   badges: [],

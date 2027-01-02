@@ -3,10 +3,16 @@
     "name": "طيور الرشيدي",
     "slug": "ahmeedsayed",
     "owner": "ahmeedsayeds-team",
-    "version": "1.1.14",
+    "version": "1.1.15",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "supportsRTL": true,
+    "runtimeVersion": "1.1.15",
+    "updates": {
+      "enabled": true,
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/8c6e7909-5e19-4c4e-8caa-10a0608e4160"
+    },
     "icon": "./assets/android/app_icon_rooster.png",
     "splash": {
       "image": "./assets/android/app_icon_rooster.png",
@@ -29,7 +35,7 @@
     "android": {
       "package": "com.alrashidi.market",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 25,
+      "versionCode": 26,
       "targetSdkVersion": 36,
       "icon": "./assets/android/app_icon_rooster.png",
       "supportsRTL": true,

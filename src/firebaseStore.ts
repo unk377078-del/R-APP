@@ -142,6 +142,9 @@ export function subscribeAppSettings(onChange: (settings: {
   stories?: AppStory[];
   showcase?: RashidiShowcaseConfig;
   customOffers?: CustomOffer[];
+  brandIconUri?: string;
+  activeAppIcon?: string;
+  versionControl?: { minVersionCode: number; latestVersion: string; forceUpdate: boolean; message: string; storeUrl: string };
   categoryImages?: Record<string, string>;
   branchImages?: Record<string, string>;
   badges?: BadgeOption[];
@@ -149,12 +152,35 @@ export function subscribeAppSettings(onChange: (settings: {
 }) => void, onError: (error: Error) => void): Unsubscribe | undefined {
   if (!firestore || !isFirebaseConfigured) return undefined;
   const stops = [
+    onSnapshot(doc(firestore, 'app_settings', 'app_theme'), (snapshot) => {
+      if (!snapshot.exists()) return;
+      const activeAppIcon = snapshot.data()?.activeAppIcon;
+      if (typeof activeAppIcon === 'string') onChange({ activeAppIcon });
+    }, onError),
+    onSnapshot(doc(firestore, 'app_settings', 'version_control'), (snapshot) => {
+      if (!snapshot.exists()) return;
+      const d = snapshot.data() || {};
+      onChange({
+        versionControl: {
+          minVersionCode: numberOr(d.minVersionCode, 1),
+          latestVersion: typeof d.latestVersion === 'string' ? d.latestVersion : '',
+          forceUpdate: Boolean(d.forceUpdate),
+          message: typeof d.message === 'string' ? d.message : '',
+          storeUrl: typeof d.storeUrl === 'string' ? d.storeUrl : '',
+        },
+      });
+    }, onError),
     onSnapshot(doc(firestore, 'app_settings', 'showcase'), (snapshot) => {
       if (!snapshot.exists()) return;
       const raw = snapshot.data();
       if (raw && typeof raw === 'object' && raw.preset1) {
         onChange({ showcase: raw as RashidiShowcaseConfig });
       }
+    }, onError),
+    onSnapshot(doc(firestore, 'app_settings', 'brand_icon'), (snapshot) => {
+      if (!snapshot.exists()) return;
+      const imageUri = snapshot.data()?.imageUri;
+      if (typeof imageUri === 'string') onChange({ brandIconUri: imageUri });
     }, onError),
     onSnapshot(doc(firestore, 'app_settings', 'hero_banners'), (snapshot) => {
       const raw = snapshot.data()?.banners;
@@ -333,8 +359,10 @@ export async function saveOrderToFirestore(order: Order, branchName: string, pro
     branchName: isPickup ? branchName : '',
     area: isPickup ? '' : order.addressDetails?.zone || order.address,
     street: isPickup ? '' : order.addressDetails?.street || '',
-    buildingInfo: isPickup ? '' : order.addressDetails?.building || '',
-    formattedAddress: isPickup ? '' : order.addressDetails?.fullAddress || '',
+    buildingInfo: '',
+    floor: isPickup ? '' : order.addressDetails?.floor || '',
+    apartment: isPickup ? '' : order.addressDetails?.apartment || '',
+    formattedAddress: isPickup ? '' : (order.addressDetails?.fullAddress || order.address || ''),
     latitude: isPickup ? null : Number(order.addressDetails?.coords.split(',')[0]) || null,
     longitude: isPickup ? null : Number(order.addressDetails?.coords.split(',')[1]) || null,
     deliveryTimeSlot: order.schedule,
@@ -469,6 +497,15 @@ export async function saveShowcaseToFirestore(config: RashidiShowcaseConfig): Pr
   }, { merge: true });
 }
 
+export async function saveBrandIconToFirestore(imageUri: string): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
+  const cloudUri = await uploadDataImageIfNeeded(imageUri, 'brand/app-icon.jpg');
+  await setDoc(doc(firestore, 'app_settings', 'brand_icon'), {
+    imageUri: cloudUri,
+    updatedAt: Date.now(),
+  }, { merge: true });
+}
+
 export async function saveBannersToFirestore(banners: Banner[]): Promise<void> {
   if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
   const cloudBanners=await Promise.all(banners.map(async({id,title,subtitle,image,imageUri,active})=>({id,title,subtitle,image:image||'',imageUri:await uploadDataImageIfNeeded(imageUri,`banners/${id}/image.jpg`),isActive:active})));
@@ -541,6 +578,22 @@ export async function saveLoyaltyToFirestore(settings: { enabled: boolean; point
   }, { merge: true });
 }
 
+async function sendExpoPushDirect(tokenQuery: any[], title: string, body: string, data: Record<string, any> = {}, channelId = 'default'): Promise<void> {
+  const unique = new Map<string, string>();
+  tokenQuery.forEach((tokenDoc: any) => {
+    const token = tokenDoc.data?.()?.token;
+    if (typeof token === 'string' && /^((Exponent|Expo)PushToken\[.+\])$/.test(token)) unique.set(tokenDoc.id, token);
+  });
+  const tokens = [...unique.values()];
+  if (!tokens.length) return;
+  const response = await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(tokens.map((to) => ({ to, title, body, sound: 'default', priority: 'high', channelId, data }))),
+  });
+  if (!response.ok) throw new Error(`Expo push request failed: ${response.status}`);
+}
+
 export async function updateFirestoreOrderStatus(orderId: string, status: string, targetPhone = '', targetEmail = ''): Promise<void> {
   if (!firestore || !isFirebaseConfigured || !orderId) return;
   const createdAt = Date.now();
@@ -608,12 +661,15 @@ export async function updateFirestoreOrderStatus(orderId: string, status: string
     await updateDoc(orderRef, { status, updatedAt: createdAt });
   }
 
+  const resolvedEmail = String(orderSnapshot.data()?.customerEmail || targetEmail || '').trim();
+  const resolvedPhone = String(orderSnapshot.data()?.customerPhone || targetPhone || '').trim();
+
   try {
     await setDoc(doc(firestore!, 'notifications', `order_${orderId}_${createdAt}`), {
       id: `order_${orderId}_${createdAt}`,
       orderId,
-      targetPhone,
-      targetEmail: targetEmail.toLowerCase(),
+      targetPhone: resolvedPhone,
+      targetEmail: resolvedEmail.toLowerCase(),
       ownerUid,
       title: `تحديث طلب طيور الرشيدي #${orderId}`,
       message: `تم تحديث حالة طلبك إلى: ${status}`,
@@ -625,7 +681,7 @@ export async function updateFirestoreOrderStatus(orderId: string, status: string
     console.warn('Optional notification write error:', notifErr);
   }
 
-  notifyCustomerOrderStatusPush(ownerUid, orderId, status, targetEmail).catch((err) => {
+  notifyCustomerOrderStatusPush(ownerUid, orderId, status, resolvedEmail, resolvedPhone).catch((err) => {
     console.warn('Customer status push warning:', err);
   });
 }
@@ -726,6 +782,26 @@ export async function deleteOrderFromFirestore(orderId: string): Promise<void> {
   await deleteDoc(orderRef);
 }
 
+function formatOrderAddress(data: any): string {
+  const zone = String(data.area || '').trim();
+  const street = String(data.street || '').trim();
+  const legacyBuilding = String(data.buildingInfo || '').trim();
+  const floor = String(data.floor || '').trim();
+  const apartment = String(data.apartment || '').trim();
+
+  const parts: string[] = [];
+  if (zone) parts.push(zone);
+  if (street) parts.push(street);
+  if (legacyBuilding && !street.includes(legacyBuilding)) {
+    parts.push(/^(عقار|عمارة|فيلا)/.test(legacyBuilding) ? legacyBuilding : `عقار ${legacyBuilding}`);
+  }
+  if (floor) parts.push(/^(الدور|أرضي)/.test(floor) ? floor : `الدور ${floor}`);
+  if (apartment) parts.push(/^(شقة)/.test(apartment) ? apartment : `شقة ${apartment}`);
+
+  if (!parts.length) return String(data.branchName || '').trim();
+  return parts.join('، ');
+}
+
 export function subscribeOrders(ownerUid: string, isAdmin: boolean, onOrders: (orders: Order[]) => void, onError: (error: Error) => void): Unsubscribe | undefined {
   if (!firestore || !isFirebaseConfigured) return undefined;
   if(!isAdmin&&!ownerUid)return undefined;
@@ -781,7 +857,15 @@ export function subscribeOrders(ownerUid: string, isAdmin: boolean, onOrders: (o
         feedbackIssueType: typeof data.feedbackIssueType === 'string' ? data.feedbackIssueType : '',
         feedbackComment: typeof data.feedbackComment === 'string' ? data.feedbackComment : '',
         customer: String(data.customerName || data.customer || ''), phone: String(data.customerPhone || data.phone || ''), email: String(data.customerEmail || data.email || ''), items,
-        address: [data.area, data.street, data.buildingInfo].filter((part) => typeof part === 'string' && part).join('، ') + (data.formattedAddress ? ` · ${data.formattedAddress}` : '') || String(data.branchName || ''), payment: String(data.paymentMethod || '') === 'INSTAPAY' ? 'InstaPay' : String(data.paymentMethod || ''),
+        address: formatOrderAddress(data), addressDetails: {
+          zone: String(data.area || ''),
+          street: String(data.street || ''),
+          building: String(data.buildingInfo || ''),
+          floor: String(data.floor || ''),
+          apartment: String(data.apartment || ''),
+          coords: data.latitude != null && data.longitude != null ? `${data.latitude}, ${data.longitude}` : '',
+          fullAddress: formatOrderAddress(data),
+        }, payment: String(data.paymentMethod || '') === 'INSTAPAY' ? 'InstaPay' : String(data.paymentMethod || ''),
         schedule: String(data.deliveryTimeSlot || ''), note: String(data.generalNotes || ''),
       }];
     });
@@ -814,14 +898,30 @@ export function subscribeCoupons(onCoupons: (coupons: import('./models').Coupon[
   }, onError);
 }
 
-export async function broadcastPromotionToFirestore(id: string, title: string, message: string, couponCode = ''): Promise<void> {
+export async function saveAppIconToFirestore(activeAppIcon: string): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
+  await setDoc(doc(firestore, 'app_settings', 'app_theme'), { activeAppIcon, updatedAt: Date.now() }, { merge: true });
+}
+
+export async function saveVersionControlToFirestore(config: {
+  minVersionCode: number;
+  latestVersion: string;
+  forceUpdate: boolean;
+  message: string;
+  storeUrl: string;
+}): Promise<void> {
+  if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
+  await setDoc(doc(firestore, 'app_settings', 'version_control'), { ...config, updatedAt: Date.now() }, { merge: true });
+}
+
+export async function broadcastPromotionToFirestore(id: string, title: string, message: string, couponCode = ''): Promise<{ totalTokens: number; sent: number }> {
   if (!firestore || !isFirebaseConfigured) throw new Error('الخادم السحابي غير متاح حالياً');
   const data = { id, title, message, type: 'promotional', couponCode: couponCode.trim().toUpperCase(), targetTopic: 'all_users', status: 'SENT', createdAt: Date.now() };
   await Promise.all([
     setDoc(doc(firestore, 'promotional_broadcasts', id), data),
     setDoc(doc(firestore, 'notifications', id), data),
   ]);
-  await sendPromotionPushDirect(title, message, data.couponCode);
+  return sendPromotionPushDirect(title, message, data.couponCode);
 }
 
 export async function submitOrderFeedback(

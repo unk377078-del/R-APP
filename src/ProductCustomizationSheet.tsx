@@ -28,7 +28,7 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
     return product.unit || 'للكيلو';
   };
   const [qty, setQty] = useState<number>(initialLine?.quantity ?? 1);
-  const [size, setSize] = useState<string>(initialLine?.size || product.sizes?.[0] || 'عادي');
+  const [size, setSize] = useState<string>(initialLine?.size || (product.sizes?.length ? '' : 'عادي'));
   const [unit, setUnit] = useState<string>(getInitialUnit());
   const [selectedPrep, setSelectedPrep] = useState<string>('');
   const [selectedSubOption, setSelectedSubOption] = useState<string>(initialLine?.selectedSubOption || '');
@@ -53,7 +53,7 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
       ? getProductPrepGroups(product)
       : product.category === 'متبلات'
       ? [{ type: 'READY', label: 'تجهيز المتبلات', subOptions: ['جاهز للطهي', 'تتبيلة حارة', 'تقطيع حسب الطلب'] }]
-      : [{ type: 'CLEAN', label: 'تجهيز وتنظيف', subOptions: [] }];
+      : [];
 
   const groups = Array.isArray(product.prepGroups)
     ? product.prepGroups
@@ -92,11 +92,11 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
     const matchedSub = matched?.subOptions?.find(
       (option: string) => option === savedSub || option.startsWith(`${savedSub} —`) || savedSub.startsWith(`${option} —`)
     );
-    setSelectedPrep(matched?.type || first?.type || '');
-    setSelectedSubOption(matchedSub || matched?.subOptions?.[0] || first?.subOptions?.[0] || '');
+    setSelectedPrep(matched?.type || (initialLine ? first?.type || '' : ''));
+    setSelectedSubOption(matchedSub || (initialLine ? (matched?.subOptions?.[0] || first?.subOptions?.[0] || '') : ''));
     setQty(initialLine?.quantity ?? 1);
     setUnit(getInitialUnit());
-    setSize(initialLine?.size || product.sizes?.[0] || 'عادي');
+    setSize(initialLine?.size || (product.sizes?.length ? '' : 'عادي'));
     setNote(initialLine?.note || '');
   }, [product.id, initialLine?.id]);
 
@@ -106,6 +106,10 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
   const selection = selectedPrep ? [activeGroup?.label || selectedPrep, ...(selectedLabel ? [selectedLabel] : [])] : [];
   const unitPrice = (unit === 'للقطعة' || isPieceOnly) && product.piecePrice ? product.piecePrice : product.price;
   const productImgSource = getProductImageSource(product);
+  const hasRequiredSize = Array.isArray(product.sizes) && product.sizes.length > 0;
+  const hasRequiredPrep = groups.length > 0;
+  const hasRequiredSubOption = Boolean(activeGroup?.subOptions?.length) && !selectedSubOption;
+  const missingRequiredSelection = (hasRequiredSize && !size) || (hasRequiredPrep && !selectedPrep) || hasRequiredSubOption;
 
   return (
     <View style={{ flex: 1, backgroundColor: C.cream }}>
@@ -224,7 +228,7 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
 
         {product.sizes && product.sizes.length > 0 && (
           <>
-            <Txt style={s.section}>اختيار الحجم</Txt>
+            <Txt style={s.section}>اختيار الحجم <Txt style={{color:C.red,fontWeight:'900'}}>*إجباري</Txt></Txt>
             <View style={[s.card, { flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }]}>
               {product.sizes.map((x: string) => (
                 <Chip key={x} label={x} selected={size === x} onPress={() => setSize(x)} />
@@ -235,7 +239,7 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
 
         {groups.length > 0 && (
           <Txt style={[s.small, { marginBottom: 8, textAlign: 'right' }]}>
-            اختر طريقة واحدة، ثم اختر التفصيلة إن كانت متاحة.
+            <Txt style={{color:C.red,fontWeight:'900'}}>* إجباري: </Txt>اختر طريقة واحدة، ثم اختر التفصيلة إن كانت متاحة.
           </Txt>
         )}
         {groups.map((group: any) => {
@@ -270,8 +274,7 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   setSelectedPrep(group.type);
-                  const firstOpt = group.subOptions?.[0] || '';
-                  setSelectedSubOption(firstOpt);
+                  setSelectedSubOption('');
                 }}
                 style={{
                   minHeight: 64,
@@ -308,7 +311,7 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
                 <View style={{ borderTopWidth: 1, borderColor: isDark ? 'rgba(21,128,61,0.2)' : '#DCFCE7', padding: 14 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                     <Txt style={{ fontSize: 12, fontWeight: '900', color: C.navy, textAlign: 'right' }}>
-                      حدد التفصيلة المطلوبة
+                      حدد التفصيلة المطلوبة <Txt style={{color:C.red,fontWeight:'900'}}>*إجباري</Txt>
                     </Txt>
                     <Txt style={{ fontSize: 11, color: C.muted, textAlign: 'left' }}>
                       الشرح موضح أدناه ⓘ
@@ -447,7 +450,8 @@ export function ProductCustomizationSheet({ product, onAdd, initialLine }: any) 
             <Button title="اتصل للطلب" secondary onPress={() => Linking.openURL('tel:01223381405')} />
           ) : (
             <Button
-              title={initialLine ? 'حفظ التعديلات' : 'أضف للسلة'}
+              title={missingRequiredSelection ? (hasRequiredSize && !size ? 'اختر الحجم أولاً' : hasRequiredSubOption ? 'اختر التفصيلة أولاً' : 'اختر طريقة التجهيز أولاً') : (initialLine ? 'حفظ التعديلات' : 'أضف للسلة')}
+              disabled={missingRequiredSelection}
               onPress={() => onAdd(allowHalf ? qty : Math.max(1, Math.round(qty)), size, selection, note, unit, selectedPrep, selectedSubOption)}
             />
           )}

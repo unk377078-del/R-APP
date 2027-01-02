@@ -14,7 +14,7 @@ if (Notifications && typeof Notifications.setNotificationHandler === 'function')
   try {
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
-        shouldShowAlert: false,
+        shouldShowAlert: true,
         shouldPlaySound: true,
         shouldSetBadge: true,
       }),
@@ -68,12 +68,19 @@ export async function setupNotificationChannels(): Promise<void> {
 export async function getExpoPushToken(): Promise<string | null> {
   if (Platform.OS === 'web' || !Notifications || typeof Notifications.getExpoPushTokenAsync !== 'function') return null;
 
-  const permission = await Notifications.getPermissionsAsync();
+  let permission = await Notifications.getPermissionsAsync();
+  if (!permission.granted && permission.status !== 'granted') {
+    permission = await Notifications.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    });
+  }
   if (!permission.granted && permission.status !== 'granted') return null;
 
   await setupNotificationChannels();
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
-  if (!projectId) throw new Error('Expo project ID is missing from the app configuration.');
+  const projectId =
+    Constants.expoConfig?.extra?.eas?.projectId ||
+    Constants.easConfig?.projectId ||
+    '8c6e7909-5e19-4c4e-8caa-10a0608e4160';
 
   const result = await Notifications.getExpoPushTokenAsync({ projectId });
   return typeof result.data === 'string' ? result.data : null;
@@ -82,7 +89,7 @@ export async function getExpoPushToken(): Promise<string | null> {
 // 3. Request Permission from User
 export async function requestNotificationPermission(): Promise<{ granted: boolean; status: string }> {
   // A. Inside Native Android APK WebView via AndroidBridge
-  if (typeof window !== 'undefined' && (window as any).AndroidBridge?.requestNotificationPermission) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && (window as any).AndroidBridge?.requestNotificationPermission) {
     try {
       (window as any).AndroidBridge.requestNotificationPermission();
       return { granted: true, status: 'granted' };
@@ -92,7 +99,7 @@ export async function requestNotificationPermission(): Promise<{ granted: boolea
   }
 
   // B. Modern Web Browser Notification API
-  if (typeof window !== 'undefined' && 'Notification' in window) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && 'Notification' in window) {
     try {
       const perm = await Notification.requestPermission();
       return { granted: perm === 'granted', status: perm };

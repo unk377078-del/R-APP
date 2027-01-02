@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React,{useEffect,useRef,useState} from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
-import { Alert,Animated,AppState as RNAppState,BackHandler,Easing,Image,Linking,Modal,Pressable,ScrollView,StatusBar,Text,View,I18nManager,Platform,useColorScheme } from 'react-native';
+import { Alert,Animated,AppState as RNAppState,BackHandler,Easing,Image,Linking,Modal,NativeModules,Pressable,ScrollView,StatusBar,Text,View,I18nManager,Platform,useColorScheme } from 'react-native';
+import Constants from 'expo-constants';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useFonts } from 'expo-font';
@@ -10,6 +11,7 @@ import { Rubik_400Regular,Rubik_500Medium,Rubik_700Bold,Rubik_900Black } from '@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
+import * as Updates from 'expo-updates';
 import { AppNotice,AppStory,CartLine,Order,Product,isOrderPending } from './src/models';
 import { initialState,AppState,loadState,saveState,saveProductsCache } from './src/store';
 import { defaultProductsCatalog } from './src/productCatalog';
@@ -36,12 +38,15 @@ import { OrderFeedbackScreen } from './src/OrderFeedbackScreen';
 import { Button,Chip,Field,FontScaleContext,ScreenTitle,Txt,displayUnit } from './src/ui';
 import { branchDetails,images } from './src/nativeAssets';
 import { auth,isFirebaseConfigured } from './src/firebase';
-import { deleteCouponFromFirestore, deleteOrderFromFirestore, deleteProductFromFirestore, saveBadgesToFirestore, saveBannersToFirestore, saveStoriesToFirestore, saveShowcaseToFirestore, saveCategoryImagesToFirestore, saveBranchImagesToFirestore, saveCouponToFirestore, saveLoyaltyToFirestore, saveOrderToFirestore, saveProductToFirestore, saveStoreStatusToFirestore, subscribeAppSettings, subscribeCoupons, subscribeOrders, subscribeProducts, subscribeCustomerNotifications, subscribeCustomerPoints, updateFirestoreOrderStatus, cancelCustomerOrderInFirestore, broadcastPromotionToFirestore, getNextOrderSequence, submitOrderFeedback } from './src/firebaseStore';
+import { deleteCouponFromFirestore, deleteOrderFromFirestore, deleteProductFromFirestore, saveAppIconToFirestore, saveBadgesToFirestore, saveBannersToFirestore, saveStoriesToFirestore, saveShowcaseToFirestore, saveCategoryImagesToFirestore, saveBranchImagesToFirestore, saveCouponToFirestore, saveLoyaltyToFirestore, saveOrderToFirestore, saveProductToFirestore, saveStoreStatusToFirestore, saveVersionControlToFirestore, subscribeAppSettings, subscribeCoupons, subscribeOrders, subscribeProducts, subscribeCustomerNotifications, subscribeCustomerPoints, updateFirestoreOrderStatus, cancelCustomerOrderInFirestore, broadcastPromotionToFirestore, getNextOrderSequence, submitOrderFeedback } from './src/firebaseStore';
 import { RashidiShowcaseConfig } from './src/models';
 import { initNotificationsStorage, isNoticeCleared, isNoticeRead, markAllNoticesAsCleared, markNoticeAsCleared, markNoticeAsRead } from './src/notificationsStorage';
 import { ProductCustomizationSheet } from './src/ProductCustomizationSheet';
 import { getExpoPushToken, requestNotificationPermission, triggerDeviceNotification } from './src/systemNotifications';
-import { registerExpoPushToken } from './src/pushNotifications';
+import { notifyAdminNewOrderPush, notifyAdminOrderCancelledPush, registerExpoPushToken } from './src/pushNotifications';
+
+const CURRENT_VERSION_CODE = Number(Constants.expoConfig?.android?.versionCode) || 26;
+const DEFAULT_STORE_URL = 'https://play.google.com/store/apps/details?id=com.alrashidi.market';
 
 type Tab='home'|'menu'|'rewards'|'account';
 type ModalName='none'|'cart'|'product'|'editCart'|'auth'|'admin'|'orders'|'feedback'|'notifications'|'branches'|'about'|'terms'|'privacy';
@@ -152,6 +157,8 @@ function AppContent({initialLoadedState}:any){
  const [feedbackOrder,setFeedbackOrder]=useState<Order|null>(null);
  const [feedbackReturnTo,setFeedbackReturnTo]=useState<ModalName>('none');
  const [feedbackPromptsLoaded,setFeedbackPromptsLoaded]=useState(false);
+ const [activeAppIcon,setActiveAppIcon]=useState<string>('default');
+ const [versionControl,setVersionControl]=useState<{minVersionCode:number;latestVersion:string;forceUpdate:boolean;message:string;storeUrl:string}|null>(null);
  const cartReminderRunRef=useRef(0);
  const feedbackPromptedIdsRef=useRef<Set<string>>(new Set());
  const hasAutoPromptedFeedbackRef=useRef(false);
@@ -249,7 +256,7 @@ function AppContent({initialLoadedState}:any){
   setFeedbackReturnTo('none');
   setModal('feedback');
  },[loaded,state.orders,feedbackPromptsLoaded,authUid,adminAuthenticated,modal,popup,showNotificationPrompt,showCartReminder]);
- useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,user=>{const isAdmin=user?.email?.toLowerCase()===ADMIN_EMAIL;setAdminAuthenticated(isAdmin);setAuthUid(user?.uid||'');if(user)setEntered(true)})},[]);
+ useEffect(()=>{if(!auth)return;const firebaseAuth=auth;return onAuthStateChanged(firebaseAuth,user=>{if(!user){signInAnonymously(firebaseAuth).catch(()=>{});}const isAdmin=user?.email?.toLowerCase()===ADMIN_EMAIL;setAdminAuthenticated(isAdmin);setAuthUid(user?.uid||'');if(user)setEntered(true)})},[]);
  useEffect(()=>{
   if(!authUid||!notificationPermissionGranted||Platform.OS==='web')return;
   let active=true;
@@ -259,7 +266,7 @@ function AppContent({initialLoadedState}:any){
    registering=true;
    try{
     const token=await getExpoPushToken();
-    if(token&&active)await registerExpoPushToken(token,Platform.OS);
+    if(token&&active)await registerExpoPushToken(token,Platform.OS,state.contact||'');
    }finally{
     registering=false;
    }
@@ -269,7 +276,7 @@ function AppContent({initialLoadedState}:any){
    if(nextState==='active')register().catch(error=>console.warn('Expo push-token refresh failed:',error));
   });
   return()=>{active=false;appStateSubscription.remove()};
- },[authUid,notificationPermissionGranted]);
+ },[authUid,notificationPermissionGranted,state.contact]);
  useEffect(()=>{if(loaded&&isFirebaseConfigured&&auth?.currentUser&&auth.currentUser.email?.toLowerCase()!==ADMIN_EMAIL)saveState(state).catch(()=>setFirebaseStatus('error'))},[state,loaded,auth?.currentUser?.uid]);
  useEffect(()=>{
   if(!loaded)return;
@@ -320,6 +327,15 @@ function AppContent({initialLoadedState}:any){
    }
   },()=>setFirebaseStatus('error'),state.contact||'',state.email||'');
   const stopSettings=subscribeAppSettings((settings)=>{
+   if(settings.activeAppIcon){
+    setActiveAppIcon(settings.activeAppIcon);
+    if(Platform.OS==='android'&&NativeModules.AppIconModule?.setAppIcon){
+     NativeModules.AppIconModule.setAppIcon(settings.activeAppIcon).catch((err:any)=>console.warn('AppIcon switch warning:',err));
+    }
+   }
+   if(settings.versionControl){
+    setVersionControl(settings.versionControl);
+   }
    setState(current=>({
     ...current,
     ...(settings.storeStatus?{storeStatus:settings.storeStatus}:{}),
@@ -331,6 +347,7 @@ function AppContent({initialLoadedState}:any){
     ...(settings.stories&&settings.stories.length?{stories:settings.stories}:{}),
     ...(settings.showcase?{showcase:settings.showcase}:{}),
     ...(settings.customOffers?{customOffers:settings.customOffers}:{}),
+    ...(settings.brandIconUri?{brandIconUri:settings.brandIconUri}:{}),
    }));
   },()=>setFirebaseStatus('error'));
   return ()=>{clearTimeout(safetyTimer);stopProducts?.();stopSettings?.();stopCoupons?.();stopNotifications?.()};
@@ -367,6 +384,22 @@ function AppContent({initialLoadedState}:any){
   });
  }, [loaded, adminAuthenticated, auth?.currentUser?.uid]);
  useEffect(()=>{if(!loaded||!state.registered||!auth?.currentUser?.uid)return;return subscribeCustomerPoints(auth.currentUser.uid,(points)=>setState(current=>current.points===points?current:{...current,points}),()=>setFirebaseStatus('error'))},[loaded,state.registered,auth?.currentUser?.uid]);
+ useEffect(()=>{
+  if(!loaded||Platform.OS==='web'||__DEV__)return;
+  let active=true;
+  const applyAvailableUpdate=async()=>{
+   try{
+    const update=await Updates.checkForUpdateAsync();
+    if(!active||!update.isAvailable)return;
+    await Updates.fetchUpdateAsync();
+    if(active)await Updates.reloadAsync();
+   }catch(error){
+    console.warn('OTA update check failed:',error);
+   }
+  };
+  void applyAvailableUpdate();
+  return()=>{active=false};
+ },[loaded]);
  useEffect(()=>{if(!loaded)return;const purge=()=>setState(x=>({...x,notices:x.notices.filter(n=>Date.now()-n.createdAt<86400000)}));const timer=setInterval(purge,86400000);return()=>clearInterval(timer)},[loaded]);
  useEffect(()=>{
   if(modal==='notifications'&&state.notices&&state.notices.length>0){
@@ -457,15 +490,15 @@ function AppContent({initialLoadedState}:any){
  const checkout=async(data:any)=>{if(state.storeStatus&&!state.storeStatus.isOpen){Alert.alert('المتجر مغلق مؤقتاً',`${state.storeStatus.message}\nموعد الفتح: ${state.storeStatus.nextOpenTime}`);return}if(!isFirebaseConfigured){Alert.alert('الاتصال غير متاح','لا يمكن تأكيد الطلب من دون الاتصال بقاعدة البيانات السحابية.');return}if(!auth?.currentUser&&auth){try{await signInAnonymously(auth)}catch(e:any){console.warn('Anonymous checkout sign-in failed',e?.code)}}if(!auth?.currentUser){Alert.alert('تسجيل الدخول مطلوب','لتأكيد طلبك وحفظه في السحابة، يُرجى تسجيل الدخول أو إنشاء حساب جديد.',[{text:'إلغاء',style:'cancel'},{text:'تسجيل حساب',onPress:()=>openAuth('register','cart')}]);return}const items:CartLine[]=state.cart;if(items.some(line=>!state.products.find(p=>p.id===line.productId)?.available)){Alert.alert('منتج نفد','يوجد منتج في السلة أصبح غير متاح. احذفه من السلة ثم أعد تأكيد الطلب.');return}const redeemPoints=data.pointsDiscount&&state.pointValue>0?Math.ceil(data.pointsDiscount/state.pointValue):0;const newPoints=state.registered&&state.loyalty?calculateEarnedPoints(items,state.products,state.earnRate,state.specialEarnRate):0;const { id: nextOrderId, orderNumber: nextOrderNum } = await getNextOrderSequence(state.orders);
     const cleanAddress = delivery.includes('استلام')
       ? branch
-      : (data.fullAddress || data.address || [data.zone, data.street, data.building ? `عقار ${data.building}` : '', data.floor ? `الدور ${data.floor}` : '', data.apartment ? `شقة ${data.apartment}` : ''].filter(Boolean).join(' · '));
-    const finalOrderAddress = `${cleanAddress}${data.coords ? ` · GPS ${data.coords}` : ''}`;
-    const order={id:nextOrderId,orderNumber:nextOrderNum,total:data.total,subtotal:data.subtotal,discount:data.discount+data.pointsDiscount,pointsUsed:redeemPoints,loyaltyDiscountAmount:data.pointsDiscount,pointsEarned:newPoints,couponCode:data.coupon||'',deliveryFee:0,customerDocumentId:state.registered?auth.currentUser.uid:'',status:'قيد المراجعة والتجهيز',createdAt:Date.now(),customer:data.customer||state.name,phone:data.phone||state.contact,email:state.registered&&state.contact.includes('@')?state.contact.toLowerCase():'',items,address:finalOrderAddress,addressDetails:{zone:data.zone||'',street:data.street||'',building:data.building||'',floor:data.floor||'',apartment:data.apartment||'',coords:data.coords||'',fullAddress:cleanAddress},payment:data.payment,schedule:data.schedule,note:data.note};try{await saveOrderToFirestore(order,branch,state.products);setFirebaseStatus('connected')}catch(error){console.warn('Cloud order write failed',error);setFirebaseStatus('error');notify('تعذر تأكيد الطلب سحابياً. لم يتم تفريغ السلة.');Alert.alert('تعذر إرسال الطلب','تعذر تأكيد الطلب عبر الخادم السحابي حالياً. يرجى التحقق من اتصال الإنترنت ثم إعادة المحاولة. تم الاحتفاظ بمحتويات السلة.');return}const notice:AppNotice={id:`n${Date.now()}`,title:'تم استلام طلبك',message:`طلب #${order.id} قيد المراجعة والتجهيز`,kind:'order',createdAt:Date.now(),target:'orders'};setState(x=>({...x,cart:[],orders:[order,...x.orders],points:Math.max(0,x.points-redeemPoints),coupons:x.coupons.map(c=>c.code===data.coupon?{...c,uses:c.uses+1}:c),notices:[notice,...x.notices]}));Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(()=>{});notify(`تم تأكيد طلبك رقم #${order.id}`);
+      : [data.zone, data.street, data.floor ? `الدور ${data.floor}` : '', data.apartment ? `شقة ${data.apartment}` : ''].filter((value: string) => value && value.trim()).join('، ');
+    const finalOrderAddress = cleanAddress;
+    const order={id:nextOrderId,orderNumber:nextOrderNum,total:data.total,subtotal:data.subtotal,discount:data.discount+data.pointsDiscount,pointsUsed:redeemPoints,loyaltyDiscountAmount:data.pointsDiscount,pointsEarned:newPoints,couponCode:data.coupon||'',deliveryFee:0,customerDocumentId:state.registered?auth.currentUser.uid:'',status:'قيد المراجعة والتجهيز',createdAt:Date.now(),customer:data.customer||state.name,phone:data.phone||state.contact,email:state.registered&&state.contact.includes('@')?state.contact.toLowerCase():'',items,address:finalOrderAddress,addressDetails:{zone:data.zone||'',street:data.street||'',building:data.building||'',floor:data.floor||'',apartment:data.apartment||'',coords:data.coords||'',fullAddress:cleanAddress},payment:data.payment,schedule:data.schedule,note:data.note};try{await saveOrderToFirestore(order,branch,state.products);notifyAdminNewOrderPush(order.id,order.customer,order.total).catch((error)=>console.warn('Direct admin new-order push warning:',error));setFirebaseStatus('connected')}catch(error){console.warn('Cloud order write failed',error);setFirebaseStatus('error');notify('تعذر تأكيد الطلب سحابياً. لم يتم تفريغ السلة.');Alert.alert('تعذر إرسال الطلب','تعذر تأكيد الطلب عبر الخادم السحابي حالياً. يرجى التحقق من اتصال الإنترنت ثم إعادة المحاولة. تم الاحتفاظ بمحتويات السلة.');return}const notice:AppNotice={id:`n${Date.now()}`,title:'تم استلام طلبك',message:`طلب #${order.id} قيد المراجعة والتجهيز`,kind:'order',createdAt:Date.now(),target:'orders'};setState(x=>({...x,cart:[],orders:[order,...x.orders],points:Math.max(0,x.points-redeemPoints),coupons:x.coupons.map(c=>c.code===data.coupon?{...c,uses:c.uses+1}:c),notices:[notice,...x.notices]}));Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(()=>{});notify(`تم تأكيد طلبك رقم #${order.id}`);
 triggerDeviceNotification({
   title: 'تم استلام طلبك #' + nextOrderNum + ' بنجاح! 🍗',
   body: 'شكراً لطلبك من طيور الرشيدي. جاري التجهيز طازجاً فوراً، والحساب بالوزن الدقيق عند الاستلام.',
   channelId: 'orders',
   data: { orderId: nextOrderId },
-}).catch(()=>{});Alert.alert('تم استلام طلبك بنجاح! 🍗',`رقم طلبك: #${order.orderNumber || order.id}\n${data.schedule}\nالحساب بالوزن الدقيق الصافي عند الاستلام.`,[{text:'متابعة حالة الطلب 📋',onPress:()=>setModal('orders')},{text:'الرئيسية',onPress:()=>setModal('none')}]);};
+}).catch(()=>{});Alert.alert('تم استلام طلبك بنجاح! 🍗',`رقم طلبك: #${order.orderNumber || order.id}\nالعنوان: ${finalOrderAddress}\n${data.schedule}\nالحساب بالوزن الدقيق الصافي عند الاستلام.`,[{text:'متابعة حالة الطلب 📋',onPress:()=>setModal('orders')},{text:'الرئيسية',onPress:()=>setModal('none')}]);};
  const cartCount=state.cart.length;
  if(!loaded)return <LoadingScreen/>;
  const enterAsGuest=async()=>{try{if(isFirebaseConfigured&&auth){await signInAnonymously(auth).catch((error:any)=>{if(error?.code!=='auth/admin-restricted-operation'){console.warn('Firebase Anonymous Auth not enabled or failed:',error?.code)}})}const cloudState=await loadState();setState({...cloudState,themeMode:'system'});setBranch(cloudState.branch)}catch(error){console.warn('Guest mode init error:',error)}finally{setEntered(true)}};
@@ -502,8 +535,8 @@ triggerDeviceNotification({
  {modal==='editCart'&&product&&editingLine&&<ProductCustomizationSheet product={product} initialLine={editingLine} onAdd={(q:number,size:string,opts:string[],note:string,unit:string,prep:string,subOption:string)=>editCartLine(editingLine.id,product,q,size,opts,note,unit,prep,subOption)}/>}
   {modal==='cart'&&<CartScreen state={state} setState={setState} onCheckout={checkout} branch={branch} delivery={delivery} deliveryLocation={state.deliveryLocation} onDeliveryLocationChange={(location:any)=>setState(x=>({...x,deliveryLocation:location}))} onAuth={()=>openAuth('register','cart')} onEdit={(line:CartLine)=>{const selectedProduct=state.products.find(item=>item.id===line.productId);if(!selectedProduct){Alert.alert('تعذر تعديل الصنف','المنتج غير موجود في القائمة الحالية.');return}setProduct(selectedProduct);setEditingLine(line);setModal('editCart')}}/>}
  {modal==='auth'&&<AuthScreen mode={authMode} onMode={setAuthMode} onClose={()=>setModal('none')} onAdminLogin={async(email:string,password:string)=>{await signInAdmin(email,password);setAdminAuthenticated(true);setModal('admin')}} state={state} setState={setState} notify={notify}/>}
- {modal==='admin'&&adminAuthenticated&&<DashboardScreen state={state} setState={setState} notify={notify} onClose={closeAdmin} firebaseStatus={firebaseStatus} initialTab={adminDashboardTab} onProductChange={(p:Product)=>saveProductToFirestore(p).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ المنتج سحابياً')})} onProductDelete={(id:string)=>deleteProductFromFirestore(id).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف المنتج سحابياً')})} onBannersChange={(b:any[])=>saveBannersToFirestore(b).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ البانرات سحابياً')})} onShowcaseChange={(config:RashidiShowcaseConfig)=>saveShowcaseToFirestore(config).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ إعدادات سفرة الرشيدي سحابياً')})} onStoriesChange={(stories:any[])=>saveStoriesToFirestore(stories).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الستوريز سحابياً')})} onCategoryImagesChange={(images:Record<string,string>)=>saveCategoryImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الأقسام سحابياً')})} onBranchImagesChange={(images:Record<string,string>)=>saveBranchImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الفروع سحابياً')})} onBadgesChange={(badges:any[])=>saveBadgesToFirestore(badges).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الشارات سحابياً')})} onLoyaltyChange={(v:any)=>saveLoyaltyToFirestore(v).then(()=>setFirebaseStatus('connected')).catch((error)=>{setFirebaseStatus('error');notify('تعذر حفظ إعدادات الولاء سحابياً');throw error})} onOrderStatus={(id:string,status:string,phone:string,email:string)=>updateFirestoreOrderStatus(id,status,phone,email).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ حالة الطلب سحابياً')})} onOrderDelete={(id:string)=>deleteOrderFromFirestore(id).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف الطلب سحابياً')})} onCouponChange={(c:any)=>saveCouponToFirestore(c).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الكوبون سحابياً')})} onCouponDelete={(code:string)=>deleteCouponFromFirestore(code).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف الكوبون سحابياً')})} onBroadcast={(id:string,title:string,message:string,couponCode:string)=>broadcastPromotionToFirestore(id,title,message,couponCode).then(()=>setFirebaseStatus('connected')).catch((error)=>{setFirebaseStatus('error');throw error})} onStoreStatusChange={(s:any)=>saveStoreStatusToFirestore(s).then(()=>notify('تم تحديث حالة استقبال الطلبات')).catch(()=>notify('تعذر حفظ حالة المتجر'))}/>}
- {modal==='orders'&&<OrdersScreen state={state} registered={state.registered} canRate={!adminAuthenticated} onRate={(order:Order)=>{setFeedbackOrder(order);setFeedbackReturnTo('orders');setModal('feedback')}} onCancelOrder={async(order:Order)=>{const targetId=order.docId||order.id;await cancelCustomerOrderInFirestore(targetId);setState(current=>({...current,orders:current.orders.map(item=>(item.docId||item.id)===targetId?{...item,status:'ملغي'}:item)}));notify('تم إلغاء الطلب بنجاح')}} onRepeat={(order:any)=>{const lines:CartLine[]=order.items.filter((line:CartLine)=>state.products.find(x=>x.id===line.productId)?.available).map((line:CartLine)=>({...line,id:`repeat-${Date.now()}-${Math.random()}`,options:[...line.options]}));if(!lines.length)return Alert.alert('المنتجات غير متاحة','لا توجد منتجات من هذا الطلب متاحة حالياً.');setState(x=>({...x,cart:[...x.cart,...lines]}));setModal('cart');notify('أعدنا المنتجات المتاحة إلى السلة')}}/>}
+ {modal==='admin'&&adminAuthenticated&&<DashboardScreen state={state} setState={setState} notify={notify} onClose={closeAdmin} firebaseStatus={firebaseStatus} initialTab={adminDashboardTab} onProductChange={(p:Product)=>saveProductToFirestore(p).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ المنتج سحابياً')})} onProductDelete={(id:string)=>deleteProductFromFirestore(id).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف المنتج سحابياً')})} onBannersChange={(b:any[])=>saveBannersToFirestore(b).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ البانرات سحابياً')})} onShowcaseChange={(config:RashidiShowcaseConfig)=>saveShowcaseToFirestore(config).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ إعدادات سفرة الرشيدي سحابياً')})} onStoriesChange={(stories:any[])=>saveStoriesToFirestore(stories).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الستوريز سحابياً')})} onCategoryImagesChange={(images:Record<string,string>)=>saveCategoryImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الأقسام سحابياً')})} onBranchImagesChange={(images:Record<string,string>)=>saveBranchImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الفروع سحابياً')})} onBadgesChange={(badges:any[])=>saveBadgesToFirestore(badges).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الشارات سحابياً')})} onLoyaltyChange={(v:any)=>saveLoyaltyToFirestore(v).then(()=>setFirebaseStatus('connected')).catch((error)=>{setFirebaseStatus('error');notify('تعذر حفظ إعدادات الولاء سحابياً');throw error})} onOrderStatus={(id:string,status:string,phone:string,email:string)=>updateFirestoreOrderStatus(id,status,phone,email).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ حالة الطلب سحابياً')})} onOrderDelete={(id:string)=>deleteOrderFromFirestore(id).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف الطلب سحابياً')})} onCouponChange={(c:any)=>saveCouponToFirestore(c).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ الكوبون سحابياً')})} onCouponDelete={(code:string)=>deleteCouponFromFirestore(code).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حذف الكوبون سحابياً')})  } onBroadcast={async(id:string,title:string,message:string,couponCode:string)=>{const res=await broadcastPromotionToFirestore(id,title,message,couponCode);setFirebaseStatus('connected');return res}} onStoreStatusChange={(s:any)=>saveStoreStatusToFirestore(s).then(()=>notify('تم تحديث حالة استقبال الطلبات')).catch(()=>notify('تعذر حفظ حالة المتجر'))} activeAppIcon={activeAppIcon} onAppIconChange={async(iconKey:string)=>{setActiveAppIcon(iconKey);await saveAppIconToFirestore(iconKey);if(Platform.OS==='android'&&NativeModules.AppIconModule?.setAppIcon){await NativeModules.AppIconModule.setAppIcon(iconKey).catch(()=>{});}notify('تم تحديث أيقونة التطبيق لجميع المستخدمين')}} versionControl={versionControl} currentVersionCode={CURRENT_VERSION_CODE} onVersionControlChange={async(vc:any)=>{setVersionControl(vc);await saveVersionControlToFirestore(vc);notify('تم حفظ إعدادات التحديث الإجباري')}}/>}
+ {modal==='orders'&&<OrdersScreen state={state} registered={state.registered} canRate={!adminAuthenticated} onRate={(order:Order)=>{setFeedbackOrder(order);setFeedbackReturnTo('orders');setModal('feedback')}} onCancelOrder={async(order:Order)=>{const targetId=order.docId||order.id;await cancelCustomerOrderInFirestore(targetId);notifyAdminOrderCancelledPush(order.orderNumber?.toString()||order.id,order.customer||'عميل').catch((error)=>console.warn('Direct cancel push warning:',error));setState(current=>({...current,orders:current.orders.map(item=>(item.docId||item.id)===targetId?{...item,status:'ملغي'}:item)}));notify('تم إلغاء الطلب بنجاح')}} onRepeat={(order:any)=>{const lines:CartLine[]=order.items.filter((line:CartLine)=>state.products.find(x=>x.id===line.productId)?.available).map((line:CartLine)=>({...line,id:`repeat-${Date.now()}-${Math.random()}`,options:[...line.options]}));if(!lines.length)return Alert.alert('المنتجات غير متاحة','لا توجد منتجات من هذا الطلب متاحة حالياً.');setState(x=>({...x,cart:[...x.cart,...lines]}));setModal('cart');notify('أعدنا المنتجات المتاحة إلى السلة')}}/>}
  {modal==='feedback'&&feedbackOrder&&<OrderFeedbackScreen order={feedbackOrder} onLater={()=>{setFeedbackOrder(null);setModal(feedbackReturnTo)}} onSubmit={async feedback=>{await submitOrderFeedback(feedbackOrder.docId||feedbackOrder.id,feedback.rating,feedback.comment,feedback.issueType);setState(current=>({...current,orders:current.orders.map(order=>(order.docId||order.id)===(feedbackOrder.docId||feedbackOrder.id)?{...order,feedbackSubmitted:true,feedbackRating:feedback.rating,feedbackIssueType:feedback.issueType}:order)}));setFeedbackOrder(null);setModal(feedbackReturnTo);notify('شكراً لتقييمك، رأيك يساعدنا على التحسن')}}/>}
  {modal==='notifications'&&<NotificationCenter state={state} onOpen={openNotice} onClear={()=>{const allIds=(state.notices||[]).map((n:any)=>n.id);markAllNoticesAsCleared(allIds);setState((x:any)=>({...x,notices:[]}));notify('تم مسح جميع الإشعارات بنجاح')}} onDeleteNotice={(id:string)=>{markNoticeAsCleared(id);setState((x:any)=>({...x,notices:(x.notices||[]).filter((n:any)=>n.id!==id)}));notify('تم حذف الإشعار')}} onExplore={()=>{setModal('none');setTab('menu')}}/>}
  {modal==='branches'&&<BranchesScreen state={state} setState={setState} onBranchImagesChange={(images:Record<string,string>)=>saveBranchImagesToFirestore(images).then(()=>setFirebaseStatus('connected')).catch(()=>{setFirebaseStatus('error');notify('تعذر حفظ صور الفروع سحابياً')})} notify={notify} adminAuthenticated={adminAuthenticated}/>}
@@ -520,6 +553,30 @@ triggerDeviceNotification({
        <View style={{width:'100%',gap:10}}>
          <Button title="متابعة الطلب" onPress={()=>{setShowCartReminder(false);setModal('cart')}}/>
          <Button title="ليس الآن" secondary onPress={()=>setShowCartReminder(false)}/>
+       </View>
+     </View>
+   </View>
+ </Modal>
+ <Modal visible={Boolean(versionControl?.forceUpdate&&CURRENT_VERSION_CODE<(versionControl?.minVersionCode||0)&&!adminAuthenticated)} transparent animationType="fade" onRequestClose={()=>{}}>
+   <View style={{flex:1,backgroundColor:'rgba(15,23,42,0.86)',justifyContent:'center',alignItems:'center',padding:20}}>
+     <View style={{backgroundColor:C.surface,borderRadius:24,padding:24,width:'100%',maxWidth:360,alignItems:'center',elevation:12,shadowColor:'#000',shadowOffset:{width:0,height:8},shadowOpacity:0.3,shadowRadius:18,borderWidth:1.5,borderColor:C.gold}}>
+       <View style={{width:64,height:64,borderRadius:32,backgroundColor:'rgba(217,119,6,0.14)',alignItems:'center',justifyContent:'center',marginBottom:14}}>
+         <Ionicons name="cloud-download-outline" size={32} color={C.gold}/>
+       </View>
+       <Txt style={{fontSize:19,fontWeight:'900',color:C.navy,textAlign:'center',marginBottom:8}}>
+         يتوفر تحديث جديد مهم 📲
+       </Txt>
+       <Txt style={{fontSize:13.5,color:C.ink,textAlign:'center',lineHeight:22,marginBottom:18}}>
+         {versionControl?.message||'تم إصدار نسخة أحدث من تطبيق طيور الرشيدي بمميزات وإصلاحات مهمة. يُرجى تحديث التطبيق الآن للمتابعة.'}
+       </Txt>
+       <View style={{width:'100%'}}>
+         <Button
+           title={`تحديث التطبيق الآن${versionControl?.latestVersion?` (${versionControl.latestVersion})`:''}`}
+           onPress={()=>{
+             const url=versionControl?.storeUrl||DEFAULT_STORE_URL;
+             Linking.openURL('market://details?id=com.alrashidi.market').catch(()=>Linking.openURL(url).catch(()=>{}));
+           }}
+         />
        </View>
      </View>
    </View>
